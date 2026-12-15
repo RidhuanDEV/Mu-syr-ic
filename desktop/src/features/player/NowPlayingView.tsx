@@ -14,7 +14,7 @@ type LyricsLoad = { state: "loading" } | { state: "error"; message: string } | {
 
 const MANUAL_SCROLL_PAUSE_MS = 4000;
 const LAST_LINE_SECONDS = 5;
-const LEAD_SECONDS = 0.15; // light a line a hair early; LRC stamps tend to lag the voice
+const LEAD_SECONDS = 0; // 0 s matches standard LRC players (Tauon/AIMP); per-song [offset:] and nudge handle shifts
 const OFFSET_STEP_MS = 100;
 const OFFSET_COARSE_MS = 500;
 const OFFSET_LIMIT_MS = 30000;
@@ -64,7 +64,8 @@ function SungLine({ line, end, shift, pausedAt }: { line: LyricLine; end: number
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const span = Math.max(end - line.time, 0.25);
+    const maxVocalSpan = Math.max(1.2, Math.min(6.0, line.text.length * 0.085));
+    const span = Math.max(Math.min(end - line.time, maxVocalSpan), 0.25);
     const paint = () => {
       const done = reducedMotion() ? 1 : Math.min(Math.max((getTime() + shift - line.time) / span, 0), 1);
       el.style.setProperty("--sung", `${(done * 100).toFixed(2)}%`);
