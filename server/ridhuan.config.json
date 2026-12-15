@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "template": "golang",
+  "database": "postgresql",
+  "features": [
+    "auth",
+    "rbac"
+  ],
+  "mode": "docker",
+  "port": 8080,
+  "redis": false,
+  "storage": "local",
+  "go-module": "github.com/RidhuanDEV/Mu-syr-ic/server"
+}

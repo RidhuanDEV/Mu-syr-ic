@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:18.3-alpine
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-backend}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-backend}
+      APP_DB_USER: ${APP_DB_USER:-}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-}
+    ports:
+    - 127.0.0.1:${POSTGRES_PORT:-5432}:5432
+    volumes:
+    - postgres_data:/var/lib/postgresql
+    - ./scripts/postgres-init-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  migrate:
+    build: .
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    entrypoint:
+    - migrate
+    environment:
+      # Optional owner URL so migrations can run as the schema owner while the app uses APP_DB_USER.
+      DATABASE_URL: ${MIGRATION_DATABASE_URL_DOCKER:-${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER}}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+  app:
+    build: .
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    env_file:
+    - .env
+    environment:
+      PORT: '8080'
+      DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER}
+      NODE_ENV: ${NODE_ENV:-development}
+    ports:
+    - ${APP_PORT:-8080}:8080
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test:
+      - CMD
+      - wget
+      - -q
+      - -O
+      - /dev/null
+      - http://localhost:8080/ready
+      interval: 15s
+      timeout: 3s
+      retries: 3
+volumes:
+  postgres_data: null

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "template": "golang",
+  "databaseProvider": "postgresql",
+  "features": [
+    "auth",
+    "rbac"
+  ],
+  "source": {
+    "repository": "https://github.com/RidhuanDEV/golang-backend.git",
+    "commit": "121608c36fde43c7169d7e40309fbc3f80fb431d",
+    "dirty": false
+  }
+}
