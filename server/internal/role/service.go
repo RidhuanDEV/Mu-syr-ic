@@ -159,7 +159,6 @@ func (s *Service) Delete(
 	}))
 }
 
-
 func (s *Service) Assign(
 	ctx context.Context,
 	actor *model.Actor,
@@ -223,13 +222,12 @@ func (s *Service) Assign(
 		return row.Name, old, nil
 	}
 	var err error
-		err = fault.DB(s.Pool.Transaction(ctx, func(q sqlc.Querier) error {
-			_, _, err := run(q)
-			return err
-		}))
+	err = fault.DB(s.Pool.Transaction(ctx, func(q sqlc.Querier) error {
+		_, _, err := run(q)
+		return err
+	}))
 	if err != nil {
 		return model.Role{}, err
 	}
 	return s.Get(ctx, id)
 }
-

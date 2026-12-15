@@ -8,8 +8,6 @@ import (
 	"database/sql"
 )
 
-
-
 type AuthRefreshToken struct {
 	ID        string       `json:"id"`
 	FamilyID  string       `json:"family_id"`
@@ -20,16 +18,12 @@ type AuthRefreshToken struct {
 	RevokedAt sql.NullTime `json:"revoked_at"`
 }
 
-
-
-
 type Permission struct {
 	ID        string       `json:"id"`
 	Name      string       `json:"name"`
 	CreatedAt sql.NullTime `json:"created_at"`
 	UpdatedAt sql.NullTime `json:"updated_at"`
 }
-
 
 type RefreshFamily struct {
 	ID        string       `json:"id"`
@@ -38,7 +32,6 @@ type RefreshFamily struct {
 	ExpiresAt sql.NullTime `json:"expires_at"`
 	RevokedAt sql.NullTime `json:"revoked_at"`
 }
-
 
 type Role struct {
 	ID        string       `json:"id"`
@@ -52,15 +45,12 @@ type RolePermission struct {
 	PermissionID string `json:"permission_id"`
 }
 
-
-
 type User struct {
-	ID       string `json:"id"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	RoleID string `json:"role_id"`
+	ID        string       `json:"id"`
+	Email     string       `json:"email"`
+	Password  string       `json:"password"`
+	RoleID    string       `json:"role_id"`
 	DeletedAt sql.NullTime `json:"deleted_at"`
 	CreatedAt sql.NullTime `json:"created_at"`
 	UpdatedAt sql.NullTime `json:"updated_at"`
 }
-

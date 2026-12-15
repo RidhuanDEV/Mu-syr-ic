@@ -10,10 +10,6 @@ import (
 	"database/sql"
 )
 
-
-
-
-
 const cleanupFamilies = `-- name: CleanupFamilies :many
 SELECT id FROM refresh_families WHERE revoked_at < ? OR (revoked_at IS NULL AND expires_at < ?) ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED
 `
@@ -46,10 +42,6 @@ func (q *Queries) CleanupFamilies(ctx context.Context, arg CleanupFamiliesParams
 	return items, nil
 }
 
-
-
-
-
 const deleteFamily = `-- name: DeleteFamily :exec
 DELETE FROM refresh_families WHERE id=?
 `
@@ -58,5 +50,3 @@ func (q *Queries) DeleteFamily(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, deleteFamily, id)
 	return err
 }
-
-

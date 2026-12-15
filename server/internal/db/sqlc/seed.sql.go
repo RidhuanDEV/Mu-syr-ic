@@ -36,7 +36,6 @@ func (q *Queries) SeedRole(ctx context.Context, name string) error {
 	return err
 }
 
-
 var seedUser = `-- name: SeedUser :exec
 INSERT INTO users(email,password) VALUES(lower($1),$2) ON CONFLICT(email) DO UPDATE SET deleted_at=NULL,updated_at=now()
 `
@@ -47,11 +46,10 @@ INSERT INTO users(email,password,role_id) SELECT lower($1),$2,id FROM roles WHER
 `
 }
 
-
 type SeedUserParams struct {
 	Lower    string `json:"lower"`
 	Password string `json:"password"`
-	Name string `json:"name"`
+	Name     string `json:"name"`
 }
 
 func (q *Queries) SeedUser(ctx context.Context, arg SeedUserParams) error {

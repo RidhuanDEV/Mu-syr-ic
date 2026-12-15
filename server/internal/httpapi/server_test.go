@@ -128,7 +128,6 @@ func TestAuditCapabilityOverrides(t *testing.T) {
 	}
 }
 
-
 func TestOpenAPIDocumentsRefreshCookieTransport(t *testing.T) {
 	server, err := testBareServer(testConfig())
 	if err != nil {
@@ -178,7 +177,6 @@ func TestOpenAPIDocumentsRefreshCookieTransport(t *testing.T) {
 		}
 	}
 }
-
 
 func TestDocsTrailingSlashRedirects(t *testing.T) {
 	server, err := testBareServer(testConfig())
@@ -291,4 +289,3 @@ func TestRequestIDAllowlistAndCSPHeaders(t *testing.T) {
 		t.Fatalf("docs CSP = %q, want jsdelivr allowed", csp)
 	}
 }
-

@@ -15,7 +15,7 @@ import (
 type Service struct {
 	Pool    db.Connection
 	Queries sqlc.Querier
-	Roles *role.Service
+	Roles   *role.Service
 }
 
 func (s *Service) enrich(ctx context.Context, out *model.User) error {
@@ -111,11 +111,11 @@ func (s *Service) Create(
 		return projection.User(row), nil
 	}
 	var out model.User
-		err = fault.DB(s.Pool.Transaction(ctx, func(q sqlc.Querier) error {
-			var txErr error
-			out, txErr = run(q)
-			return txErr
-		}))
+	err = fault.DB(s.Pool.Transaction(ctx, func(q sqlc.Querier) error {
+		var txErr error
+		out, txErr = run(q)
+		return txErr
+	}))
 	if err != nil {
 		return model.User{}, err
 	}
@@ -187,10 +187,10 @@ func (s *Service) Update(
 		return projection.User(old), projection.User(row), nil
 	}
 	var err error
-		err = fault.DB(s.Pool.Transaction(ctx, func(q sqlc.Querier) error {
-			_, _, err := run(q)
-			return err
-		}))
+	err = fault.DB(s.Pool.Transaction(ctx, func(q sqlc.Querier) error {
+		_, _, err := run(q)
+		return err
+	}))
 	if err != nil {
 		return model.User{}, err
 	}

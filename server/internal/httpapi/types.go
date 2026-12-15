@@ -29,7 +29,6 @@ type Credentials = model.Credentials
 type CreateUserBody = model.CreateUserBody
 type UpdateUserBody = model.UpdateUserBody
 
-
 type UserRole = model.UserRole
 type NamedPermission = model.NamedPermission
 type Role = model.Role
@@ -37,8 +36,6 @@ type RolePermission = model.RolePermission
 type Permission = model.Permission
 type NameBody = model.NameBody
 type PermissionAssignment = model.PermissionAssignment
-
-
 
 type Status = model.Status
 
@@ -73,7 +70,6 @@ type AssignmentInput struct {
 	Body PermissionAssignment
 }
 
-
 type CredentialsInput struct{ Body Credentials }
 type RefreshInput struct {
 	Body struct {
@@ -100,8 +96,6 @@ type UserListInput struct {
 	Search  string `query:"search"`
 	Fields  string `query:"fields"`
 }
-
-
 
 type APIError struct {
 	Success bool     `json:"success"`
@@ -151,7 +145,6 @@ func writeError(w http.ResponseWriter, err error) {
 	writeJSON(w, apiErr.Status, Failure{false, apiErr.Message, apiErr.Errors})
 }
 func ok[T any](data T) Success[T] { return Success[T]{Success: true, Data: data} }
-
 
 type ModuleInput struct {
 	Module string `path:"module" minLength:"1"`

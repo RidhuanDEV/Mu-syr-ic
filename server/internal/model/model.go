@@ -2,7 +2,6 @@ package model
 
 import "time"
 
-
 type Pagination struct {
 	Page        int  `json:"page"`
 	Limit       int  `json:"limit"`
@@ -14,27 +13,26 @@ type Pagination struct {
 
 type Actor struct {
 	ID, Email string
-	RoleID string
+	RoleID    string
 	ExpiresAt time.Time
 }
 
 type User struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	RoleID string `json:"roleId"`
+	ID        string    `json:"id"`
+	Email     string    `json:"email"`
+	RoleID    string    `json:"roleId"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
-	Role *UserRole `json:"role,omitempty"`
+	Role      *UserRole `json:"role,omitempty"`
 }
 type AuthUser struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	RoleID string `json:"roleId"`
+	ID        string     `json:"id"`
+	Email     string     `json:"email"`
+	RoleID    string     `json:"roleId"`
 	DeletedAt *time.Time `json:"deletedAt"`
 	CreatedAt time.Time  `json:"createdAt"`
 	UpdatedAt time.Time  `json:"updatedAt"`
 }
-
 
 type UserRole struct {
 	ID          string            `json:"id"`
@@ -62,15 +60,12 @@ type Permission struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-
-
 type TokenPair struct {
 	AccessToken           string
 	RefreshToken          string
 	AccessTokenExpiresIn  int64
 	RefreshTokenExpiresAt time.Time
 }
-
 
 type Status struct {
 	Status string `json:"status"`
@@ -80,7 +75,6 @@ type NameBody struct {
 	Name string `json:"name" minLength:"1" maxLength:"128"`
 }
 
-
 type Credentials struct {
 	Email    string `json:"email" format:"email"`
 	Password string `json:"password" minLength:"1"`
@@ -88,15 +82,13 @@ type Credentials struct {
 type CreateUserBody struct {
 	Email    string `json:"email" format:"email"`
 	Password string `json:"password" minLength:"6"`
-	RoleID string `json:"roleId" format:"uuid"`
+	RoleID   string `json:"roleId" format:"uuid"`
 }
 type UpdateUserBody struct {
-	Email *string `json:"email,omitempty" format:"email"`
+	Email  *string `json:"email,omitempty" format:"email"`
 	RoleID *string `json:"roleId,omitempty" format:"uuid"`
 }
-
 
 type PermissionAssignment struct {
 	PermissionIDs []string `json:"permissionIds" minItems:"1"`
 }
-

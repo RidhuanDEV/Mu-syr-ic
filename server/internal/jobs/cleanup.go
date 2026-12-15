@@ -3,16 +3,15 @@ package jobs
 import (
 	"context"
 	"database/sql"
-	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/timeutil"
 	"fmt"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/config"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db/sqlc"
+	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/timeutil"
 	"time"
 )
 
 func instant(value time.Time) sql.NullTime { return sql.NullTime{Time: value.UTC(), Valid: true} }
-
 
 func Cleanup(ctx context.Context, pool db.Connection, c config.Operations, apply bool) error {
 	var familyCount, emailCount, logCount int64

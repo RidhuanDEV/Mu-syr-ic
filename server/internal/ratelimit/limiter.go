@@ -30,7 +30,6 @@ func New(
 	}
 }
 
-
 func (l *Limiter) Allow(ctx context.Context, group, key string, rate config.Rate) (bool, error) {
 	_ = ctx
 	window := time.Duration(rate.WindowMS) * time.Millisecond

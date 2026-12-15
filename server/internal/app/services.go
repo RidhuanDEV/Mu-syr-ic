@@ -14,8 +14,8 @@ import (
 )
 
 type Services struct {
-	Auth  *auth.Service
-	Users *user.Service
+	Auth        *auth.Service
+	Users       *user.Service
 	Roles       *role.Service
 	Permissions *permission.Service
 }
@@ -36,8 +36,8 @@ func New(
 	}
 	return Services{
 		Auth: &auth.Service{
-			Pool:    pool,
-			Queries: q,
+			Pool:            pool,
+			Queries:         q,
 			Secret:          []byte(c.JWTSecret),
 			Issuer:          c.JWTIssuer,
 			Audience:        c.JWTAudience,
@@ -47,7 +47,7 @@ func New(
 		Users: &user.Service{
 			Pool:    pool,
 			Queries: q,
-			Roles: r,
+			Roles:   r,
 		},
 		Roles: r,
 		Permissions: &permission.Service{
@@ -58,4 +58,3 @@ func New(
 }
 
 func days(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }
-

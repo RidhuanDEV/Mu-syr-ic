@@ -92,9 +92,9 @@ func NewServer(
 		c.RedisNamespace,
 	)
 	s := &Server{
-		Config: c,
-		DB:     pool,
-		Services: services,
+		Config:     c,
+		DB:         pool,
+		Services:   services,
 		Limiter:    limiter,
 		Policies:   policies,
 		Router:     r,
@@ -205,4 +205,3 @@ func (s *Server) clientIP(r *http.Request) string {
 }
 
 type Actor = model.Actor
-

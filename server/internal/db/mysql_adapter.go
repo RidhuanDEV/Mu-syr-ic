@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 )
 
-
 type mysqlQueries struct{ q *mysqlsqlc.Queries }
 
 var _ sqlc.Querier = (*mysqlQueries)(nil)
@@ -27,7 +26,6 @@ func (m *mysqlQueries) CreatePermission(ctx context.Context, name string) (sqlc.
 	return m.FindPermission(ctx, id)
 }
 
-
 func (m *mysqlQueries) CreateUser(ctx context.Context, arg sqlc.CreateUserParams) (sqlc.User, error) {
 	id := uuid.NewString()
 	params := mysqlsqlc.CreateUserParams{ID: id, Email: arg.Lower, Password: arg.Password}
@@ -37,8 +35,6 @@ func (m *mysqlQueries) CreateUser(ctx context.Context, arg sqlc.CreateUserParams
 	}
 	return m.FindUser(ctx, id)
 }
-
-
 
 func (m *mysqlQueries) UpdateRole(ctx context.Context, arg sqlc.UpdateRoleParams) (sqlc.Role, error) {
 	if err := m.q.UpdateRole(ctx, mysqlsqlc.UpdateRoleParams{ID: arg.ID, Name: arg.Name}); err != nil {
@@ -52,7 +48,6 @@ func (m *mysqlQueries) UpdatePermission(ctx context.Context, arg sqlc.UpdatePerm
 	}
 	return m.FindPermission(ctx, arg.ID)
 }
-
 
 func (m *mysqlQueries) UpdateUser(ctx context.Context, arg sqlc.UpdateUserParams) (sqlc.User, error) {
 	params := mysqlsqlc.UpdateUserParams{ID: arg.ID, Email: arg.Email}
@@ -93,8 +88,6 @@ func (m *mysqlQueries) ListUsers(ctx context.Context, arg sqlc.ListUsersParams) 
 	return result, err
 }
 
-
-
 func (m *mysqlQueries) AssignRolePermission(ctx context.Context, arg sqlc.AssignRolePermissionParams) error {
 	return m.q.AssignRolePermission(ctx, mysqlsqlc.AssignRolePermissionParams{RoleID: arg.RoleID, PermissionID: arg.PermissionID})
 }
@@ -103,17 +96,13 @@ func (m *mysqlQueries) ClearRolePermissions(ctx context.Context, roleID string) 
 	return m.q.ClearRolePermissions(ctx, roleID)
 }
 
-
 func (m *mysqlQueries) CreateAuthRefreshToken(ctx context.Context, arg sqlc.CreateAuthRefreshTokenParams) error {
 	return m.q.CreateAuthRefreshToken(ctx, mysqlsqlc.CreateAuthRefreshTokenParams{FamilyID: arg.FamilyID, UserID: arg.UserID, TokenHash: arg.TokenHash, ExpiresAt: arg.ExpiresAt})
 }
 
-
-
 func (m *mysqlQueries) DeleteExpiredAuthRefreshTokens(ctx context.Context, userID string) error {
 	return m.q.DeleteExpiredAuthRefreshTokens(ctx, userID)
 }
-
 
 func (m *mysqlQueries) DeletePermission(ctx context.Context, id string) error {
 	return m.q.DeletePermission(ctx, id)
@@ -122,8 +111,6 @@ func (m *mysqlQueries) DeletePermission(ctx context.Context, id string) error {
 func (m *mysqlQueries) DeleteRole(ctx context.Context, id string) error {
 	return m.q.DeleteRole(ctx, id)
 }
-
-
 
 func (m *mysqlQueries) FindActiveUserByEmail(ctx context.Context, email string) (sqlc.User, error) {
 	row, err := m.q.FindActiveUserByEmail(ctx, email)
@@ -140,9 +127,6 @@ func (m *mysqlQueries) FindAuthRefreshTokenByHash(ctx context.Context, tokenHash
 	return sqlc.AuthRefreshToken(row), err
 }
 
-
-
-
 func (m *mysqlQueries) FindPermission(ctx context.Context, id string) (sqlc.Permission, error) {
 	row, err := m.q.FindPermission(ctx, id)
 	return sqlc.Permission(row), err
@@ -158,13 +142,10 @@ func (m *mysqlQueries) FindRoleByName(ctx context.Context, name string) (sqlc.Ro
 	return sqlc.Role(row), err
 }
 
-
 func (m *mysqlQueries) FindUser(ctx context.Context, id string) (sqlc.User, error) {
 	row, err := m.q.FindUser(ctx, id)
 	return sqlc.User(row), err
 }
-
-
 
 func (m *mysqlQueries) ListPermissions(ctx context.Context) ([]sqlc.Permission, error) {
 	rows, err := m.q.ListPermissions(ctx)
@@ -197,8 +178,6 @@ func (m *mysqlQueries) ListRoles(ctx context.Context) ([]sqlc.Role, error) {
 	return result, err
 }
 
-
-
 func (m *mysqlQueries) LockPermission(ctx context.Context, id string) (sqlc.Permission, error) {
 	row, err := m.q.LockPermission(ctx, id)
 	return sqlc.Permission(row), err
@@ -209,13 +188,10 @@ func (m *mysqlQueries) LockRole(ctx context.Context, id string) (sqlc.Role, erro
 	return sqlc.Role(row), err
 }
 
-
 func (m *mysqlQueries) LockUser(ctx context.Context, id string) (sqlc.User, error) {
 	row, err := m.q.LockUser(ctx, id)
 	return sqlc.User(row), err
 }
-
-
 
 func (m *mysqlQueries) RevokeAuthRefreshFamily(ctx context.Context, familyID string) error {
 	return m.q.RevokeAuthRefreshFamily(ctx, familyID)
@@ -224,7 +200,6 @@ func (m *mysqlQueries) RevokeAuthRefreshFamily(ctx context.Context, familyID str
 func (m *mysqlQueries) RevokeAuthRefreshToken(ctx context.Context, id string) (int64, error) {
 	return m.q.RevokeAuthRefreshToken(ctx, id)
 }
-
 
 func (m *mysqlQueries) SeedAdminPermissions(ctx context.Context) error {
 	return m.q.SeedAdminPermissions(ctx)
@@ -238,17 +213,13 @@ func (m *mysqlQueries) SeedRole(ctx context.Context, name string) error {
 	return m.q.SeedRole(ctx, name)
 }
 
-
-
 func (m *mysqlQueries) SoftDeleteUser(ctx context.Context, id string) error {
 	return m.q.SoftDeleteUser(ctx, id)
 }
 
-
 func (m *mysqlQueries) UserHasPermission(ctx context.Context, arg sqlc.UserHasPermissionParams) (bool, error) {
 	return m.q.UserHasPermission(ctx, mysqlsqlc.UserHasPermissionParams{ID: arg.ID, Name: arg.Name})
 }
-
 
 func (m *mysqlQueries) RevokeUserRefreshFamilies(ctx context.Context, userID string) error {
 	return m.q.RevokeUserRefreshFamilies(ctx, userID)
@@ -256,7 +227,6 @@ func (m *mysqlQueries) RevokeUserRefreshFamilies(ctx context.Context, userID str
 func (m *mysqlQueries) RevokeUserAuthRefreshTokens(ctx context.Context, userID string) error {
 	return m.q.RevokeUserAuthRefreshTokens(ctx, userID)
 }
-
 
 func (m *mysqlQueries) LockPermissionByName(ctx context.Context, name string) ([]string, error) {
 	return m.q.LockPermissionByName(ctx, name)
@@ -270,10 +240,6 @@ func (m *mysqlQueries) ListRoleIDsWithPermissionName(ctx context.Context, name s
 	return m.q.ListRoleIDsWithPermissionName(ctx, name)
 }
 
-
-
-
-
 func (m *mysqlQueries) CleanupFamilies(ctx context.Context, arg sqlc.CleanupFamiliesParams) ([]string, error) {
 	rows, err := m.q.CleanupFamilies(ctx, mysqlsqlc.CleanupFamiliesParams{Cutoff: arg.Cutoff, Limit: arg.BatchSize})
 	result := make([]string, 0, len(rows))
@@ -283,22 +249,13 @@ func (m *mysqlQueries) CleanupFamilies(ctx context.Context, arg sqlc.CleanupFami
 	return result, err
 }
 
-
-
 func (m *mysqlQueries) CreateRefreshFamily(ctx context.Context, arg sqlc.CreateRefreshFamilyParams) error {
 	return m.q.CreateRefreshFamily(ctx, mysqlsqlc.CreateRefreshFamilyParams{ID: arg.ID, UserID: arg.UserID, ExpiresAt: arg.ExpiresAt})
 }
 
-
-
-
 func (m *mysqlQueries) DeleteFamily(ctx context.Context, id string) error {
 	return m.q.DeleteFamily(ctx, id)
 }
-
-
-
-
 
 func (m *mysqlQueries) LockRefreshFamily(ctx context.Context, id string) (sqlc.RefreshFamily, error) {
 	row, err := m.q.LockRefreshFamily(ctx, id)
@@ -310,10 +267,6 @@ func (m *mysqlQueries) LookupAuthRefreshToken(ctx context.Context, tokenHash []b
 	return sqlc.AuthRefreshToken(row), err
 }
 
-
-
-
 func (m *mysqlQueries) RevokeRefreshFamilyRecord(ctx context.Context, id string) error {
 	return m.q.RevokeRefreshFamilyRecord(ctx, id)
 }
-

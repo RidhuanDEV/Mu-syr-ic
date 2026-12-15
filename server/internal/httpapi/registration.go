@@ -64,7 +64,6 @@ func documentRefreshCookie(op *huma.Operation, id EndpointID) {
 	}
 }
 
-
 func (s *Server) enforce(ep Endpoint) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		r, w := humachi.Unwrap(ctx)
@@ -145,8 +144,6 @@ func register[I, T any](s *Server, id EndpointID, handler func(context.Context, 
 		return &output[T]{Body: result}, nil
 	})
 }
-
-
 
 type rawOutput struct {
 	ContentType string `header:"Content-Type"`

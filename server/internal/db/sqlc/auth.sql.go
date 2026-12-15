@@ -69,7 +69,6 @@ FROM users WHERE email = $1 AND deleted_at IS NULL
 `
 }
 
-
 func (q *Queries) FindActiveUserByEmail(ctx context.Context, email string) (User, error) {
 	row := q.db.QueryRow(ctx, findActiveUserByEmail, email)
 	var i User
@@ -96,7 +95,6 @@ SELECT id, email, password, role_id, deleted_at, created_at, updated_at
 FROM users WHERE id = $1 AND deleted_at IS NULL
 `
 }
-
 
 func (q *Queries) FindActiveUserByID(ctx context.Context, id string) (User, error) {
 	row := q.db.QueryRow(ctx, findActiveUserByID, id)
@@ -241,4 +239,3 @@ func (q *Queries) UserHasPermission(ctx context.Context, arg UserHasPermissionPa
 	err := row.Scan(&exists)
 	return exists, err
 }
-

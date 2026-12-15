@@ -8,7 +8,6 @@ import (
 	"context"
 )
 
-
 type Querier interface {
 	AssignRolePermission(ctx context.Context, arg AssignRolePermissionParams) error
 	CleanupFamilies(ctx context.Context, arg CleanupFamiliesParams) ([]string, error)

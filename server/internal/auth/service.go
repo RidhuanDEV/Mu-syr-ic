@@ -34,15 +34,15 @@ var dummyPasswordHash = sync.OnceValue(func() []byte {
 
 type Actor = model.Actor
 type Claims struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	RoleID string `json:"roleId"`
+	ID       string `json:"id"`
+	Email    string `json:"email"`
+	RoleID   string `json:"roleId"`
 	TokenUse string `json:"tokenUse"`
 	jwt.RegisteredClaims
 }
 type Service struct {
-	Pool    db.Connection
-	Queries sqlc.Querier
+	Pool             db.Connection
+	Queries          sqlc.Querier
 	Secret           []byte
 	Issuer, Audience string
 	// RefreshAbsolute is fixed on the family at login; RefreshIdle bounds each rotated token.
@@ -149,9 +149,9 @@ func (s *Service) issueTokenPair(userID, email, roleID, familyID string, refresh
 	hash := sha256.Sum256([]byte(refreshToken))
 	now := timeutil.Now()
 	claims := Claims{
-		ID:    userID,
-		Email: email,
-		RoleID: roleID,
+		ID:               userID,
+		Email:            email,
+		RoleID:           roleID,
 		TokenUse:         "access",
 		RegisteredClaims: jwt.RegisteredClaims{Issuer: s.Issuer, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(accessTokenTTL))},
 	}
@@ -164,7 +164,6 @@ func (s *Service) issueTokenPair(userID, email, roleID, familyID string, refresh
 	}
 	return model.TokenPair{AccessToken: accessToken, RefreshToken: refreshToken, AccessTokenExpiresIn: int64(accessTokenTTL.Seconds()), RefreshTokenExpiresAt: refreshExpiresAt.UTC()}, hash[:], familyID, nil
 }
-
 
 func (s *Service) Refresh(
 	ctx context.Context,
@@ -275,7 +274,6 @@ func (s *Service) Logout(
 	return nil
 }
 
-
 // Authenticate verifies the token and loads the active user.
 func (s *Service) Authenticate(ctx context.Context, raw string) (*Actor, error) {
 	claims, err := s.VerifyAccessToken(raw)
@@ -317,9 +315,9 @@ func (s *Service) LoadActor(ctx context.Context, claims *Claims) (*Actor, error)
 		return nil, fault.DB(err)
 	}
 	return &Actor{
-		ID:    row.ID,
-		Email: row.Email,
-		RoleID: row.RoleID,
+		ID:        row.ID,
+		Email:     row.Email,
+		RoleID:    row.RoleID,
 		ExpiresAt: claims.ExpiresAt.Time,
 	}, nil
 }

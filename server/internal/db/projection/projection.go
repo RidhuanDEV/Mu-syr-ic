@@ -7,18 +7,18 @@ import (
 
 func User(r sqlc.User) model.User {
 	return model.User{
-		ID:    r.ID,
-		Email: r.Email,
-		RoleID: r.RoleID,
+		ID:        r.ID,
+		Email:     r.Email,
+		RoleID:    r.RoleID,
 		CreatedAt: r.CreatedAt.Time.UTC(),
 		UpdatedAt: r.UpdatedAt.Time.UTC(),
 	}
 }
 func AuthUser(r sqlc.User) model.AuthUser {
 	out := model.AuthUser{
-		ID:    r.ID,
-		Email: r.Email,
-		RoleID: r.RoleID,
+		ID:        r.ID,
+		Email:     r.Email,
+		RoleID:    r.RoleID,
 		CreatedAt: r.CreatedAt.Time.UTC(),
 		UpdatedAt: r.UpdatedAt.Time.UTC(),
 	}
@@ -35,5 +35,3 @@ func Role(r sqlc.Role) model.Role {
 func Permission(r sqlc.Permission) model.Permission {
 	return model.Permission{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC()}
 }
-
-

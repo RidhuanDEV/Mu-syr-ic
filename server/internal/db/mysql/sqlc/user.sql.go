@@ -35,12 +35,11 @@ INSERT INTO users(id,email,password,role_id) VALUES(?,lower(?),?,?)
 `
 }
 
-
 type CreateUserParams struct {
 	ID       string `json:"id"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
-	RoleID string `json:"role_id"`
+	RoleID   string `json:"role_id"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
@@ -62,7 +61,6 @@ func init() {
 SELECT id, email, password, role_id, deleted_at, created_at, updated_at FROM users WHERE id=? AND deleted_at IS NULL
 `
 }
-
 
 func (q *Queries) FindUser(ctx context.Context, id string) (User, error) {
 	row := q.db.QueryRowContext(ctx, findUser, id)
@@ -104,7 +102,6 @@ ORDER BY
  id ASC LIMIT ? OFFSET ?
 `
 }
-
 
 type ListUsersParams struct {
 	Search     string `json:"search"`
@@ -172,7 +169,6 @@ SELECT id, email, password, role_id, deleted_at, created_at, updated_at FROM use
 `
 }
 
-
 func (q *Queries) LockUser(ctx context.Context, id string) (User, error) {
 	row := q.db.QueryRowContext(ctx, lockUser, id)
 	var i User
@@ -207,11 +203,10 @@ UPDATE users SET email=coalesce(lower(?),email),role_id=coalesce(?,role_id),upda
 `
 }
 
-
 type UpdateUserParams struct {
-	Email sql.NullString `json:"email"`
+	Email  sql.NullString `json:"email"`
 	RoleID sql.NullString `json:"role_id"`
-	ID string `json:"id"`
+	ID     string         `json:"id"`
 }
 
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {

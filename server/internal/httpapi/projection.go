@@ -7,18 +7,18 @@ import (
 )
 
 type UserResponse struct {
-	ID    string `json:"id"`
-	Email string `json:"email" format:"email"`
-	RoleID string `json:"roleId" format:"uuid"`
+	ID        string    `json:"id"`
+	Email     string    `json:"email" format:"email"`
+	RoleID    string    `json:"roleId" format:"uuid"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
-	Role *UserRole `json:"role,omitempty"`
+	Role      *UserRole `json:"role,omitempty"`
 }
 
 type AuthUserResponse struct {
-	ID    string `json:"id" format:"uuid"`
-	Email string `json:"email" format:"email"`
-	RoleID string `json:"roleId" format:"uuid"`
+	ID        string    `json:"id" format:"uuid"`
+	Email     string    `json:"email" format:"email"`
+	RoleID    string    `json:"roleId" format:"uuid"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -32,20 +32,20 @@ type TokenResponse struct {
 
 func publicUser(value model.User) UserResponse {
 	return UserResponse{
-		ID:    value.ID,
-		Email: value.Email,
-		RoleID: value.RoleID,
+		ID:        value.ID,
+		Email:     value.Email,
+		RoleID:    value.RoleID,
 		CreatedAt: value.CreatedAt,
 		UpdatedAt: value.UpdatedAt,
-		Role: value.Role,
+		Role:      value.Role,
 	}
 }
 
 func publicAuthUser(value model.AuthUser) AuthUserResponse {
 	return AuthUserResponse{
-		ID:    value.ID,
-		Email: value.Email,
-		RoleID: value.RoleID,
+		ID:        value.ID,
+		Email:     value.Email,
+		RoleID:    value.RoleID,
 		CreatedAt: value.CreatedAt,
 		UpdatedAt: value.UpdatedAt,
 	}
@@ -56,12 +56,12 @@ func tokenResponse(value model.TokenPair) TokenResponse {
 }
 
 type UserProjection struct {
-	ID    *string `json:"id,omitempty"`
-	Email *string `json:"email,omitempty" format:"email"`
-	RoleID *string `json:"roleId,omitempty"`
+	ID        *string    `json:"id,omitempty"`
+	Email     *string    `json:"email,omitempty" format:"email"`
+	RoleID    *string    `json:"roleId,omitempty"`
 	CreatedAt *time.Time `json:"createdAt,omitempty"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
-	Role *UserRole `json:"role,omitempty"`
+	Role      *UserRole  `json:"role,omitempty"`
 }
 
 func projectUsers(users []User, fields string) ([]UserProjection, error) {
@@ -126,4 +126,3 @@ type BaseRole struct {
 func baseRole(value Role) BaseRole {
 	return BaseRole{value.ID, value.Name, value.CreatedAt, value.UpdatedAt}
 }
-
