@@ -545,6 +545,7 @@ kbd {
 }
 .tray__item:first-child .tray__no { background: var(--md-primary-container); color: var(--md-on-surface); }
 .tray__item .ui-button--row { flex: 1; min-width: 0; padding: 4px 8px; min-height: 44px; }
+.tray__actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }
 .tray__item .queue__text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player__extra { display: contents; }
 

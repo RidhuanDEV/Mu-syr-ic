@@ -126,6 +126,28 @@ class MigrationTests(TempDirsTestCase):
         db.init_db()
         self.assertEqual(list(self.data_dir.glob("*.bak-*")), [])
 
+    def test_v2_database_migrates_to_add_duration_column(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        db_path = self.data_dir / "history.db"
+        with closing(sqlite3.connect(db_path)) as conn, conn:
+            conn.execute("CREATE TABLE albums (collection_id INTEGER PRIMARY KEY, artist TEXT NOT NULL, "
+                         "album TEXT NOT NULL, track_count INTEGER, year TEXT, folder_path TEXT, "
+                         "last_downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+            conn.execute("CREATE TABLE tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, collection_id INTEGER NOT NULL, "
+                         "disc_number INTEGER NOT NULL DEFAULT 1, track_number INTEGER NOT NULL, title TEXT NOT NULL, "
+                         "file_path TEXT NOT NULL, downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                         "UNIQUE(collection_id, disc_number, track_number))")
+            conn.execute("INSERT INTO albums (collection_id, artist, album) VALUES (9, 'A', 'B')")
+            conn.execute("INSERT INTO tracks (collection_id, disc_number, track_number, title, file_path) "
+                         "VALUES (9, 1, 1, 'Song', '/x/01 - Song.m4a')")
+
+        db.init_db()
+        with closing(sqlite3.connect(db_path)) as conn:
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(tracks)")]
+            row = conn.execute("SELECT title, duration FROM tracks WHERE collection_id = 9").fetchone()
+        self.assertIn("duration", cols)
+        self.assertEqual(row, ("Song", None))
+
 
 class SyncFromDiskTests(TempDirsTestCase):
     def test_untagged_files_get_their_number_from_the_filename_and_unnumbered_ones_are_skipped(self) -> None:
@@ -487,6 +509,34 @@ class FirstRunAndLibraryScopeTests(TempDirsTestCase):
             ],
         )
         self.assertTrue(all(s["collection_id"] in (101, 102) for s in songs))
+
+    def test_library_snapshot_backfills_duration_and_filters_active_dir(self) -> None:
+        from musyric import service
+        folder = self.music_dir / "Artist" / "Album"
+        folder.mkdir(parents=True)
+        track = folder / "01 - Track.m4a"
+        track.write_bytes(b"audio")
+        db.record_download(301, "Artist", "Album", 1, "2024", folder, 1, "Track", track)
+
+        alt_root = self.music_dir.parent / "OutsideMusic"
+        out_folder = alt_root / "Other" / "Album"
+        out_folder.mkdir(parents=True)
+        out_track = out_folder / "01 - Out.m4a"
+        out_track.write_bytes(b"audio")
+        db.record_download(302, "Other", "Album", 1, "2024", out_folder, 1, "Out", out_track)
+
+        fake_mp4 = mock.MagicMock()
+        fake_mp4.return_value.info.length = 185.42
+        with mock.patch("mutagen.mp4.MP4", fake_mp4):
+            snap1 = service.library_snapshot(sync=False)
+            self.assertEqual([a["collection_id"] for a in snap1["albums"]], [301])
+            self.assertEqual(len(snap1["songs"]), 1)
+            self.assertEqual(snap1["songs"][0]["duration"], 185.4)
+            self.assertEqual(fake_mp4.call_count, 1)
+
+            snap2 = service.library_snapshot(sync=False)
+            self.assertEqual(snap2["songs"][0]["duration"], 185.4)
+            self.assertEqual(fake_mp4.call_count, 1)  # second call reads cached SQLite duration
 
 
 class LockedReplaceTests(TrackRunnerTestCase):

@@ -120,6 +120,8 @@ const en = {
   "lib.songCount": "{n} songs",
   "lib.playAll": "Play all",
   "lib.shuffleAll": "Shuffle all",
+  "lib.playNext": "Play next",
+  "lib.playNextTrack": "Play {title} next",
   "lib.searchSongsPlaceholder": "Filter by song, artist or album",
 
   "player.label": "Player",
@@ -152,6 +154,8 @@ const en = {
   "queue.shuffled": "{n} songs · shuffled",
   "queue.clear": "Clear queue",
   "queue.remove": "Remove {title} from the queue",
+  "queue.moveUp": "Move {title} up",
+  "queue.moveDown": "Move {title} down",
 
   "detail.lengthMismatch": "The audio length differs from the album version, so synced lyrics may be off.",
   "toast.region": "Notifications",
@@ -165,6 +169,8 @@ const en = {
   "toast.alreadyQueued": "“{title}” is already in the queue.",
   "toast.alreadyQueuedMany": "All {n} songs are already in the queue.",
   "toast.startedPlaying": "The queue was empty, so “{title}” is playing now.",
+  "toast.playNextOne": "Playing next: “{title}”.",
+  "toast.playNextMany": "Playing {n} songs next.",
   "toast.nothingToAdd": "This album has no songs on disk to add.",
   "toast.removed": "Removed “{title}” from the queue.",
   "toast.cleared": "Cleared {n} songs from the queue.",
@@ -372,6 +378,8 @@ const id: Record<MessageKey, string> = {
   "lib.songCount": "{n} lagu",
   "lib.playAll": "Putar semua",
   "lib.shuffleAll": "Acak semua",
+  "lib.playNext": "Putar berikutnya",
+  "lib.playNextTrack": "Putar {title} berikutnya",
   "lib.searchSongsPlaceholder": "Saring menurut lagu, artis, atau album",
 
   "player.label": "Pemutar",
@@ -404,6 +412,8 @@ const id: Record<MessageKey, string> = {
   "queue.shuffled": "{n} lagu · diacak",
   "queue.clear": "Kosongkan antrean",
   "queue.remove": "Hapus {title} dari antrean",
+  "queue.moveUp": "Geser {title} ke atas",
+  "queue.moveDown": "Geser {title} ke bawah",
 
   "detail.lengthMismatch": "Durasi audio berbeda dari versi album, jadi lirik berwaktu mungkin meleset.",
   "toast.region": "Notifikasi",
@@ -417,6 +427,8 @@ const id: Record<MessageKey, string> = {
   "toast.alreadyQueued": "“{title}” sudah ada di antrean.",
   "toast.alreadyQueuedMany": "Semua {n} lagu sudah ada di antrean.",
   "toast.startedPlaying": "Antrean tadi kosong, jadi “{title}” langsung diputar.",
+  "toast.playNextOne": "Diputar berikutnya: “{title}”.",
+  "toast.playNextMany": "{n} lagu diputar berikutnya.",
   "toast.nothingToAdd": "Album ini tidak punya lagu di disk untuk ditambahkan.",
   "toast.removed": "“{title}” dihapus dari antrean.",
   "toast.cleared": "{n} lagu dihapus dari antrean.",

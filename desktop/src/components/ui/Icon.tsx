@@ -19,6 +19,7 @@ const STROKED = {
   queue: "M3 6h13M3 11h13M3 16h8M17 11v8M17 19a2 2 0 1 1-2-2h2",
   close: "M6 6l12 12M18 6 6 18",
   plus: "M12 5v14M5 12h14",
+  playNext: "M4 6h11M4 11h11M4 16h7M15 13l5 3.5-5 3.5v-7z",
   note: "M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z",
   chevronUp: "M6 15l6-6 6 6",
   chevronDown: "M6 9l6 6 6-6",

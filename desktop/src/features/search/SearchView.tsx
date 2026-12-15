@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { TextField } from "../../components/ui/TextField";
@@ -35,12 +35,16 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
   const [selected, setSelected] = useState<Album | null>(null);
   const [tracks, setTracks] = useState<Load<Track[] | null>>({ state: "idle" });
   const [checked, setChecked] = useState<ReadonlySet<TrackKey>>(new Set());
+  const searchReqRef = useRef(0);
+  const tracksReqRef = useRef(0);
   const notify = useToast();
 
   const loadTracks = useCallback(async (album: Album, preselect: boolean) => {
+    const seq = ++tracksReqRef.current;
     if (preselect) setTracks({ state: "loading" });
     try {
       const data = await request("tracks", { album }, isNullableListOf(isTrack));
+      if (seq !== tracksReqRef.current) return;
       setTracks({ state: "ok", data });
       // Pre-select what is missing: not on disk, and not already saved in another album.
       if (preselect) {
@@ -48,6 +52,7 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
           .map((x) => trackKey(x.disc_number, x.track_number))));
       }
     } catch (err) {
+      if (seq !== tracksReqRef.current) return;
       setTracks({ state: "error", message: errorText(err) });
     }
   }, []);
@@ -61,12 +66,17 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
     e.preventDefault();
     const artist = query.trim();
     if (!artist) return;
+    const seq = ++searchReqRef.current;
+    tracksReqRef.current++;
     setAlbums({ state: "loading" });
     setSelected(null);
     setTracks({ state: "idle" });
     try {
-      setAlbums({ state: "ok", data: await request("albums", { artist }, listOf(isAlbum)) });
+      const data = await request("albums", { artist }, listOf(isAlbum));
+      if (seq !== searchReqRef.current) return;
+      setAlbums({ state: "ok", data });
     } catch (err) {
+      if (seq !== searchReqRef.current) return;
       setAlbums({ state: "error", message: errorText(err) });
     }
   }

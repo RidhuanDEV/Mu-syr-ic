@@ -32,6 +32,8 @@ export type QueueAction =
   | { type: "remove"; index: number }
   /** Put songs back into "up next" at `at` (0 = play next); used by Undo. */
   | { type: "insertUpcoming"; items: PlayItem[]; at: number }
+  /** Reorder an item within "up next" (`0` = next song). */
+  | { type: "moveUpcoming"; from: number; to: number }
   /** Empty "up next" but keep the song that is playing. */
   | { type: "clearUpcoming" }
   | { type: "clear" };
@@ -135,6 +137,15 @@ export function queueReducer(s: QueueState, a: QueueAction): QueueState {
       const at = Math.min(s.pos + 1 + Math.max(a.at, 0), s.order.length);
       const next = { ...s, queue, order: [...s.order.slice(0, at), ...added, ...s.order.slice(at)] };
       return s.pos === -1 ? load(next, 0) : next;
+    }
+    case "moveUpcoming": {
+      const base = s.pos + 1;
+      const len = s.order.length - base;
+      if (a.from < 0 || a.from >= len || a.to < 0 || a.to >= len || a.from === a.to) return s;
+      const order = [...s.order];
+      const [moved] = order.splice(base + a.from, 1);
+      order.splice(base + a.to, 0, moved);
+      return { ...s, order };
     }
     case "clearUpcoming": {
       const current = currentItem(s);

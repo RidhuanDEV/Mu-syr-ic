@@ -12,6 +12,7 @@ from . import config, utils
 TrackKey = Tuple[int, int]
 
 _FILENAME_NUMBER_RE = re.compile(r"^(?:(\d+)-)?(\d+) - ")
+_INITIALIZED_DB_PATH: Optional[Path] = None
 
 _TRACKS_DDL = """
     CREATE TABLE IF NOT EXISTS {name} (
@@ -21,6 +22,7 @@ _TRACKS_DDL = """
         track_number INTEGER NOT NULL,
         title TEXT NOT NULL,
         file_path TEXT NOT NULL,
+        duration REAL,
         downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(collection_id, disc_number, track_number),
         FOREIGN KEY(collection_id) REFERENCES albums(collection_id) ON DELETE CASCADE
@@ -36,11 +38,12 @@ _UPSERT_ALBUM = """
 """
 
 _UPSERT_TRACK = """
-    INSERT INTO tracks (collection_id, disc_number, track_number, title, file_path, downloaded_at)
-    VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    INSERT INTO tracks (collection_id, disc_number, track_number, title, file_path, duration, downloaded_at)
+    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(collection_id, disc_number, track_number) DO UPDATE SET
         title = excluded.title,
         file_path = excluded.file_path,
+        duration = COALESCE(excluded.duration, tracks.duration),
         downloaded_at = CURRENT_TIMESTAMP
 """
 
@@ -82,9 +85,22 @@ def _migrate_tracks_add_disc_number(db_path: Path) -> None:
             conn.execute("ROLLBACK")
             raise
 
+def _migrate_tracks_add_duration(db_path: Path) -> None:
+    """v2 -> v3: cache audio duration in tracks so Library doesn't re-open every .m4a file."""
+    with closing(sqlite3.connect(str(db_path))) as conn, conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tracks)")}
+        if columns and "duration" not in columns:
+            conn.execute("ALTER TABLE tracks ADD COLUMN duration REAL")
+
+
 def init_db():
     """Initializes the SQLite database schema and migrates older schemas."""
-    _migrate_tracks_add_disc_number(config.get_db_path())
+    global _INITIALIZED_DB_PATH
+    db_path = config.get_db_path()
+    if _INITIALIZED_DB_PATH == db_path and db_path.is_file():
+        return
+    _migrate_tracks_add_disc_number(db_path)
+    _migrate_tracks_add_duration(db_path)
     with closing(get_connection()) as conn, conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS albums (
@@ -98,6 +114,7 @@ def init_db():
             )
         """)
         conn.execute(_TRACKS_DDL.format(name="tracks"))
+    _INITIALIZED_DB_PATH = db_path
 
 def record_download(
     collection_id: int,
@@ -110,12 +127,13 @@ def record_download(
     title: str,
     file_path: Path,
     disc_number: int = 1,
+    duration: Optional[float] = None,
 ):
     """Records or updates a downloaded track and its parent album in SQLite."""
     init_db()
     with closing(get_connection()) as conn, conn:
         conn.execute(_UPSERT_ALBUM, (collection_id, artist, album, track_count, year, str(folder_path)))
-        conn.execute(_UPSERT_TRACK, (collection_id, disc_number, track_number, title, str(file_path)))
+        conn.execute(_UPSERT_TRACK, (collection_id, disc_number, track_number, title, str(file_path), duration))
 
 def get_album_download_status(collection_id: int, total_expected: int = 0, artist: Optional[str] = None, album: Optional[str] = None) -> Dict[str, Any]:
     """
@@ -266,7 +284,9 @@ def sync_from_disk():
                             cid = _synthetic_collection_id(artist, album)
 
                         cursor.execute(_UPSERT_ALBUM, (cid, artist, album, total_tracks, year, str(m4a_file.parent)))
-                        cursor.execute(_UPSERT_TRACK, (cid, disc_number, track_number, title, str(m4a_file)))
+                        length = getattr(getattr(audio, "info", None), "length", None)
+                        dur = round(float(length), 1) if length else None
+                        cursor.execute(_UPSERT_TRACK, (cid, disc_number, track_number, title, str(m4a_file), dur))
 
                         existing_paths.add(norm_path)
                     except Exception:
@@ -348,17 +368,26 @@ def get_all_tracks() -> List[Dict[str, Any]]:
     init_db()
     with closing(get_connection()) as conn:
         rows = conn.execute("""
-            SELECT t.collection_id, a.artist, a.album, a.year, t.disc_number, t.track_number, t.title, t.file_path
+            SELECT t.collection_id, a.artist, a.album, a.year, t.disc_number, t.track_number, t.title, t.file_path, t.duration
             FROM tracks t
             JOIN albums a ON t.collection_id = a.collection_id
             ORDER BY LOWER(a.artist), LOWER(a.album), t.disc_number, t.track_number
         """).fetchall()
     return [dict(r) for r in rows if Path(r["file_path"]).is_file()]
 
-def get_all_history() -> List[Dict[str, Any]]:
+def update_track_durations(updates: List[Tuple[float, str]]) -> None:
+    """Batch-persists cached track durations (in seconds) keyed by file_path."""
+    if not updates:
+        return
+    init_db()
+    with closing(get_connection()) as conn, conn:
+        conn.executemany("UPDATE tracks SET duration = ? WHERE file_path = ?", updates)
+
+def get_all_history(sync: bool = True) -> List[Dict[str, Any]]:
     """Returns all downloaded albums with their track counts from SQLite."""
     init_db()
-    sync_from_disk()
+    if sync:
+        sync_from_disk()
     with closing(get_connection()) as conn:
         cursor = conn.cursor()
         cursor.execute("""

@@ -44,6 +44,37 @@ export function useQueueActions() {
     notify({ message, tone: "success", key: "queue-add" });
   };
 
+  const playNext = (items: PlayItem[]) => {
+    if (items.length === 0) {
+      notify({ message: t("toast.nothingToAdd"), key: "queue-add" });
+      return;
+    }
+    if (p.current === null) {
+      p.enqueue(items);
+      notify({ message: t("toast.startedPlaying", { title: items[0].title }), tone: "success", key: "queue-add" });
+      return;
+    }
+    const waiting = upcoming(p.state);
+    const seen = new Set(waiting.map((qi) => p.state.queue[qi]?.path));
+    const fresh = items.filter((item) => {
+      if (seen.has(item.path)) return false;
+      seen.add(item.path);
+      return true;
+    });
+    if (fresh.length === 0) {
+      notify({
+        message: items.length === 1 ? t("toast.alreadyQueued", { title: items[0].title }) : t("toast.alreadyQueuedMany", { n: items.length }),
+        key: "queue-add",
+      });
+      return;
+    }
+    p.insertUpcoming(fresh, 0);
+    const message = fresh.length === 1
+      ? t("toast.playNextOne", { title: fresh[0].title })
+      : t("toast.playNextMany", { n: fresh.length });
+    notify({ message, tone: "success", key: "queue-add" });
+  };
+
   /** `offset` is the song's place in "up next" (0 = next), so Undo puts it back where it was. */
   const removeUpcoming = (queueIndex: number, offset: number) => {
     const item = p.state.queue[queueIndex];
@@ -67,5 +98,5 @@ export function useQueueActions() {
     });
   };
 
-  return { addToQueue, removeUpcoming, clearUpcoming };
+  return { addToQueue, playNext, removeUpcoming, clearUpcoming };
 }
