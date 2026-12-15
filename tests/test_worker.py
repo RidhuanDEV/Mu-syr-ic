@@ -1,0 +1,118 @@
+"""Server worker mode: per-user folders from the environment, relative paths only, one request per process."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from musyric import config, worker
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class ForcedMusicDirTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        data = mock.patch.object(config, "DEFAULT_DATA_DIR", self.root / "data")
+        data.start()
+        self.addCleanup(data.stop)
+
+    def test_env_music_dir_wins_over_saved_setting(self) -> None:
+        saved = self.root / "saved"
+        saved.mkdir()
+        config.save_settings(music_dir=str(saved))
+        forced = self.root / "users" / "7" / "music"
+        with mock.patch.dict(os.environ, {"MUSYRIC_MUSIC_DIR": str(forced)}):
+            self.assertEqual(config.load_settings().music_dir, forced)
+
+    def test_music_dir_cannot_be_changed_when_forced(self) -> None:
+        other = self.root / "other"
+        other.mkdir()
+        with mock.patch.dict(os.environ, {"MUSYRIC_MUSIC_DIR": str(self.root / "m")}):
+            with self.assertRaises(ValueError):
+                config.save_settings(music_dir=str(other))
+            self.assertEqual(config.save_settings(quality="192").quality, "192")
+
+    def test_relative_env_music_dir_is_refused(self) -> None:
+        with mock.patch.dict(os.environ, {"MUSYRIC_MUSIC_DIR": "relative/music"}):
+            with self.assertRaises(ValueError):
+                config.forced_music_dir()
+
+    def test_unset_env_keeps_desktop_behaviour(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(config.forced_music_dir())
+
+
+class PathMappingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "music"
+        self.root.mkdir()
+
+    def test_relative_path_maps_inside_root(self) -> None:
+        absolute = worker.to_absolute("Pink Floyd/The Wall/01 - Hey You.m4a", self.root)
+        self.assertEqual(Path(absolute), self.root / "Pink Floyd" / "The Wall" / "01 - Hey You.m4a")
+
+    def test_escaping_paths_are_refused(self) -> None:
+        for bad in ("../x.m4a", "a/../../x.m4a", "/etc/passwd", "C:/x.m4a", "a\\..\\x.m4a", "", "   ", None, 5):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                worker.to_absolute(bad, self.root)
+
+    def test_results_carry_no_absolute_paths(self) -> None:
+        inside = self.root / "A" / "B" / "01 - x.m4a"
+        result = worker._relativize(
+            [{"path": str(inside), "cover": None, "title": "x", "folder_path": "/srv/elsewhere/A"}], self.root)
+        self.assertEqual(result, [{"path": "A/B/01 - x.m4a", "cover": None, "title": "x", "folder_path": None}])
+
+
+class WorkerProcessTests(unittest.TestCase):
+    """Runs the real entry point the Go server starts, with network-free methods."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        self.env = {**os.environ, "MUSYRIC_DATA_DIR": str(base / "data"), "MUSYRIC_MUSIC_DIR": str(base / "music"),
+                    "PYTHONPATH": str(REPO_ROOT)}
+
+    def call(self, request: str) -> tuple:
+        proc = subprocess.run([sys.executable, "-m", "musyric.worker"], input=request + "\n", env=self.env,
+                              capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+        lines = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        return proc.returncode, lines
+
+    def test_settings_hide_server_paths(self) -> None:
+        code, lines = self.call('{"method": "settings"}')
+        self.assertEqual(code, 0)
+        self.assertNotIn("music_dir", lines[-1]["result"])
+        self.assertEqual(lines[-1]["result"]["quality"], config.DEFAULT_QUALITY)
+
+    def test_empty_library_lists_nothing(self) -> None:
+        code, lines = self.call('{"method": "library_all_tracks"}')
+        self.assertEqual((code, lines[-1]), (0, {"result": []}))
+
+    def test_desktop_only_methods_are_not_exposed(self) -> None:
+        for method in ("set_settings", "queue", "cancel", "ping"):
+            with self.subTest(method=method):
+                code, lines = self.call(json.dumps({"method": method}))
+                self.assertEqual((code, lines[-1]), (1, {"error": "unknown method"}))
+
+    def test_lyrics_path_outside_music_dir_is_refused(self) -> None:
+        code, lines = self.call('{"method": "lyrics", "params": {"path": "../../data/history.db"}}')
+        self.assertEqual(code, 1)
+        self.assertIn("inside the music folder", lines[-1]["error"])
+
+    def test_bad_json_reports_error(self) -> None:
+        code, lines = self.call("{not json")
+        self.assertEqual(code, 1)
+        self.assertIn("error", lines[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()

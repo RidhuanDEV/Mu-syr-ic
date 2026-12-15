@@ -8,6 +8,23 @@ from typing import Optional
 DEFAULT_MUSIC_DIR = Path.home() / "Music"
 DEFAULT_DATA_DIR = Path.home() / ".musyric"
 
+# The server's worker (musyric/worker.py) runs the engine once per request for one user and sets both folders
+# per user. When MUSYRIC_MUSIC_DIR is set it wins over the saved setting, so a user cannot point the engine
+# at another user's files.
+_ENV_DATA_DIR = os.getenv("MUSYRIC_DATA_DIR", "").strip()
+if _ENV_DATA_DIR:
+    DEFAULT_DATA_DIR = Path(_ENV_DATA_DIR)
+
+
+def forced_music_dir() -> Optional[Path]:
+    raw = os.getenv("MUSYRIC_MUSIC_DIR", "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        raise ValueError("MUSYRIC_MUSIC_DIR must be an absolute path")
+    return path
+
 # File format settings
 AUDIO_FORMAT = "m4a"
 AUDIO_BITRATE = "256k"
@@ -63,11 +80,14 @@ def load_settings() -> Settings:
                 pass
         if data.get("quality") in QUALITIES:
             quality = data["quality"]
-    return Settings(music_dir=music_dir, quality=quality)
+    forced = forced_music_dir()
+    return Settings(music_dir=forced or music_dir, quality=quality)
 
 
 def save_settings(music_dir: Optional[str] = None, quality: Optional[str] = None) -> Settings:
     current = load_settings()
+    if music_dir is not None and forced_music_dir() is not None:
+        raise ValueError("The music folder is managed by the server.")
     new_dir = validate_music_dir(music_dir) if music_dir is not None else current.music_dir
     if quality is not None and quality not in QUALITIES:
         raise ValueError(f"Quality must be one of {', '.join(QUALITIES)} kbps.")
