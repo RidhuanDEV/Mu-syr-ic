@@ -66,7 +66,12 @@ h1, h2, p { margin: 0; }
 }
 
 /* ---------- Shell ---------- */
-.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; padding: 0 12px 12px; }
+/* Safe areas: status bar / notch on top, gesture bar at the bottom, cutouts in landscape (all 0 on desktop;
+   viewport-fit=cover in index.html makes phones report them). */
+.app {
+  height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px;
+  padding: env(safe-area-inset-top) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+}
 .app[hidden] { display: none; }
 .content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; min-width: 0; }
 .content__main { display: grid; min-height: 0; min-width: 0; }
@@ -578,7 +583,7 @@ kbd {
 .player__extra { display: contents; }
 
 /* Toasts: bottom right, above the dock; the newest sits closest to the controls. */
-.ui-toasts { position: fixed; right: 16px; bottom: 132px; z-index: 40; width: min(400px, calc(100vw - 32px)); pointer-events: none; }
+.ui-toasts { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: calc(132px + env(safe-area-inset-bottom)); z-index: 40; width: min(400px, calc(100vw - 32px)); pointer-events: none; }
 .ui-toasts ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .ui-toast {
   pointer-events: auto; display: flex; align-items: center; gap: 4px; padding: 8px 6px 8px 16px;
@@ -642,7 +647,10 @@ kbd {
 }
 
 /* Server-mode sign-in: one centred column on the app surface, same field and button primitives. */
-.login { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
+.login {
+  min-height: 100dvh; display: grid; place-items: center;
+  padding: calc(24px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+}
 .login__form { width: min(400px, 100%); display: flex; flex-direction: column; gap: 16px; }
 .login__form h1 { margin: 0; font-size: 28px; }
 .login__form .ui-button { min-height: 44px; }
