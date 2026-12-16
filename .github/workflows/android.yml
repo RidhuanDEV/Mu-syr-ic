@@ -38,7 +38,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android
       # Compiled Rust dependencies (Tauri, reqwest, ...) for the host tests and both Android targets.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -82,7 +82,8 @@ jobs:
           pnpm tauri android init --ci
       - name: Build release APK (unsigned)
         run: |
-          pnpm tauri android build --apk --target aarch64 --target armv7 --ci \
+          # 64-bit phones only: one Rust build instead of two, and a smaller APK (32-bit-only phones can't install it).
+          pnpm tauri android build --apk --target aarch64 --ci \
             --config "{\"version\":\"$VERSION_NAME\",\"bundle\":{\"android\":{\"versionCode\":$VERSION_CODE}}}"
       - name: Sign the APK
         id: sign
