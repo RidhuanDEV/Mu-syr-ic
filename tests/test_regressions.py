@@ -163,6 +163,69 @@ class SyncFromDiskTests(TempDirsTestCase):
         self.assertEqual([(r[1], r[2]) for r in rows], [(1, 3), (2, 4)])
         self.assertTrue(all(r[0] < 0 for r in rows), "synthetic ids must be negative")
 
+    def test_collab_tracks_in_same_album_folder_do_not_split_album(self) -> None:
+        folder = self.music_dir / "For Revenge" / "Perayaan Patah Hati"
+        folder.mkdir(parents=True, exist_ok=True)
+        t1 = folder / "03 - uKYdS.m4a"
+        t2 = folder / "04 - Penyangkalan.m4a"
+        t1.write_bytes(b"audio1")
+        t2.write_bytes(b"audio2")
+
+        tags_by_name = {
+            t1.name: {"\xa9nam": ["uKYdS"], "\xa9ART": ["For Revenge & Stand Here Alone"], "\xa9alb": ["Perayaan Patah Hati"], "trkn": [(3, 13)], "disk": [(1, 1)]},
+            t2.name: {"\xa9nam": ["Penyangkalan"], "\xa9ART": ["For Revenge"], "\xa9alb": ["Perayaan Patah Hati"], "trkn": [(4, 13)], "disk": [(1, 1)]},
+        }
+        with mock.patch("mutagen.mp4.MP4", side_effect=lambda p: tags_by_name[Path(p).name]):
+            db.sync_from_disk()
+        with closing(db.get_connection()) as conn:
+            albums = conn.execute("SELECT collection_id, artist, album FROM albums").fetchall()
+            tracks = conn.execute("SELECT collection_id, track_number, title FROM tracks ORDER BY track_number").fetchall()
+        self.assertEqual(len(albums), 1)
+        self.assertEqual(albums[0]["artist"], "For Revenge")
+        self.assertEqual(len(tracks), 2)
+        self.assertEqual({t["collection_id"] for t in tracks}, {albums[0]["collection_id"]})
+
+    def test_dedupe_albums_by_folder_merges_existing_duplicates(self) -> None:
+        folder = self.music_dir / "For Revenge" / "Perayaan Patah Hati"
+        folder.mkdir(parents=True, exist_ok=True)
+        f3 = folder / "03 - uKYdS.m4a"
+        f4 = folder / "04 - Penyangkalan.m4a"
+        f11 = folder / "11 - Menunggu Giliran.m4a"
+        for f in (f3, f4, f11):
+            f.write_bytes(b"audio")
+
+        db.record_download(1854308296, "For Revenge", "Perayaan Patah Hati", 13, "2025", folder, 4, "Penyangkalan", f4)
+        # Simulate historical split/duplicate rows sharing the same folder_path
+        with closing(db.get_connection()) as conn, conn:
+            conn.execute(
+                "INSERT INTO albums (collection_id, artist, album, track_count, year, folder_path) VALUES (?, ?, ?, ?, ?, ?)",
+                (272443533, "For Revenge & Stand Here Alone", "Perayaan Patah Hati", 13, "2025", str(folder)),
+            )
+            conn.execute(
+                "INSERT INTO tracks (collection_id, disc_number, track_number, title, file_path) VALUES (?, ?, ?, ?, ?)",
+                (272443533, 1, 3, "uKYdS", str(f3)),
+            )
+            conn.execute(
+                "INSERT INTO albums (collection_id, artist, album, track_count, year, folder_path) VALUES (?, ?, ?, ?, ?, ?)",
+                (-999999, "For Revenge & Elsa Japasal", "Perayaan Patah Hati", 13, "2025", str(folder)),
+            )
+            conn.execute(
+                "INSERT INTO tracks (collection_id, disc_number, track_number, title, file_path) VALUES (?, ?, ?, ?, ?)",
+                (-999999, 1, 11, "Menunggu Giliran", str(f11)),
+            )
+            conn.execute(
+                "INSERT INTO tracks (collection_id, disc_number, track_number, title, file_path) VALUES (?, ?, ?, ?, ?)",
+                (1854308296, 1, 11, "Menunggu Giliran", str(f11)),
+            )
+
+        db.sync_from_disk()
+        with closing(db.get_connection()) as conn:
+            albums = conn.execute("SELECT collection_id, artist FROM albums").fetchall()
+            tracks = conn.execute("SELECT collection_id, track_number, file_path FROM tracks ORDER BY track_number").fetchall()
+        self.assertEqual([(a["collection_id"], a["artist"]) for a in albums], [(1854308296, "For Revenge")])
+        self.assertEqual([t["track_number"] for t in tracks], [3, 4, 11])
+        self.assertTrue(all(t["collection_id"] == 1854308296 for t in tracks))
+
 
 ARTWORK_URL = "https://is1-ssl.mzstatic.com/image/thumb/Music/x/600x600bb.jpg"
 
@@ -687,6 +750,55 @@ class LyricsEnhancementTests(TempDirsTestCase):
         self.assertEqual(result, {"synced": "[00:05.00]Hey you\n", "plain": None})
         self.assertTrue(song.with_suffix(".lrc").is_file())
 
+    def test_compressed_synced_lyrics_are_rejected_and_search_picks_healthy_candidate(self) -> None:
+        broken_lrc = "\n".join([
+            "[00:09.50]Verse 1",
+            "[00:10.00]Line 1",
+            "[00:40.00]Line 2",
+            "[01:10.00]Line 3",
+            "[01:50.00]Line 4",
+            "[02:32.70]Line 5",
+        ])
+        healthy_lrc = "\n".join([
+            "[00:15.82]Line 1",
+            "[00:50.00]Line 2",
+            "[01:40.00]Line 3",
+            "[02:30.00]Line 4",
+            "[03:20.00]Line 5",
+            "[04:04.87]Line 6",
+        ])
+        broken = {"duration": 256.0, "plainLyrics": "Plain text", "syncedLyrics": broken_lrc}
+        healthy = {"duration": 256.0, "plainLyrics": "Plain text", "syncedLyrics": healthy_lrc}
+
+        def fake_get(url: str, **kwargs):
+            resp = mock.Mock(status_code=200)
+            if url.endswith("/get"):
+                resp.json.return_value = broken
+            elif url.endswith("/search"):
+                resp.json.return_value = [broken, healthy]
+            else:
+                resp.status_code = 404
+            return resp
+
+        with mock.patch.object(lyrics_client.requests, "get", side_effect=fake_get):
+            found = lyrics_client.fetch_lyrics(
+                "Bila Kau Tak Disampingku", "Sheila On 7", "Kisah Klasik Untuk Masa Depan", duration_s=256
+            )
+        self.assertEqual(found.synced_lyrics, healthy_lrc)
+
+    def test_overlong_synced_lyrics_are_rejected(self) -> None:
+        overlong = "\n".join([
+            "[00:10.00]A",
+            "[01:00.00]B",
+            "[02:00.00]C",
+            "[03:30.00]D",
+            "[05:10.00]E",
+        ])
+        found = lyrics_client._from_result({"duration": 200.0, "plainLyrics": "Plain", "syncedLyrics": overlong}, 200)
+        self.assertIsNotNone(found)
+        self.assertIsNone(found.synced_lyrics)
+        self.assertEqual(found.plain_lyrics, "Plain")
+
 
 class ItunesClientTests(unittest.TestCase):
 
@@ -813,6 +925,55 @@ class ItunesClientTests(unittest.TestCase):
             "",
             "",
         ])
+
+
+class UpdateCheckTests(unittest.TestCase):
+    def test_newer_release_returns_update_and_exe_asset(self) -> None:
+        from musyric import service
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/tag/v0.2.0",
+            "assets": [
+                {"name": "app.apk", "browser_download_url": "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/download/v0.2.0/app.apk"},
+                {"name": "Musyric_0.2.0_x64-setup.exe", "browser_download_url": "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/download/v0.2.0/Musyric_0.2.0_x64-setup.exe"},
+            ],
+        }
+        with mock.patch.object(service.requests, "get", return_value=resp):
+            info = service.check_update("0.1.0")
+        self.assertTrue(info["has_update"])
+        self.assertEqual(info["latest_version"], "0.2.0")
+        self.assertEqual(
+            info["download_url"],
+            "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/download/v0.2.0/Musyric_0.2.0_x64-setup.exe",
+        )
+
+    def test_same_or_older_version_has_no_update(self) -> None:
+        from musyric import service
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {
+            "tag_name": "v0.1.0",
+            "html_url": "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/tag/v0.1.0",
+            "assets": [],
+        }
+        with mock.patch.object(service.requests, "get", return_value=resp):
+            info = service.check_update("0.1.0")
+        self.assertFalse(info["has_update"])
+
+    def test_no_releases_404_returns_up_to_date(self) -> None:
+        from musyric import service
+        resp = mock.Mock(status_code=404)
+        with mock.patch.object(service.requests, "get", return_value=resp):
+            info = service.check_update("0.1.0")
+        self.assertFalse(info["has_update"])
+        self.assertIsNone(info["download_url"])
+
+    def test_network_error_raises_update_check_failed(self) -> None:
+        from musyric import service
+        with mock.patch.object(service.requests, "get", side_effect=requests.ConnectionError("offline")):
+            with self.assertRaises(RuntimeError) as err:
+                service.check_update("0.1.0")
+        self.assertEqual(str(err.exception), service.UPDATE_CHECK_FAILED)
 
 
 if __name__ == "__main__":

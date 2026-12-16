@@ -99,6 +99,14 @@ export type LibrarySnapshot = { albums: HistoryEntry[]; songs: LibrarySong[] };
 
 export type Lyrics = { synced: string | null; plain: string | null };
 
+export type UpdateInfo = {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  download_url: string | null;
+};
+
 export type TrackKey = `${number}-${number}`;
 
 export const trackKey = (disc: number, track: number): TrackKey => `${disc}-${track}`;
@@ -167,3 +175,7 @@ export const isLibrarySnapshot = (v: unknown): v is LibrarySnapshot =>
 
 export const isLyrics = (v: unknown): v is Lyrics =>
   isObject(v) && isNullable(isStr)(v.synced) && isNullable(isStr)(v.plain);
+
+export const isUpdateInfo = (v: unknown): v is UpdateInfo =>
+  isObject(v) && isStr(v.current_version) && isStr(v.latest_version) &&
+  isBool(v.has_update) && isStr(v.release_url) && isNullable(isStr)(v.download_url);

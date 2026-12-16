@@ -10,7 +10,8 @@ def embed_metadata(
     total_tracks: int = 0,
     total_discs: int = 1,
     plain_lyrics: Optional[str] = None,
-    synced_lyrics: Optional[str] = None
+    synced_lyrics: Optional[str] = None,
+    album_artist: Optional[str] = None,
 ) -> bool:
     """Embeds ID3/MP4 metadata, cover art, and lyrics into the audio file."""
     if not file_path.exists():
@@ -22,6 +23,7 @@ def embed_metadata(
         # Standard MP4 tags
         audio["\xa9nam"] = track.title
         audio["\xa9ART"] = track.artist
+        audio["aART"] = album_artist or track.artist
         audio["\xa9alb"] = track.album
         audio["\xa9day"] = track.year
         audio["\xa9gen"] = track.genre

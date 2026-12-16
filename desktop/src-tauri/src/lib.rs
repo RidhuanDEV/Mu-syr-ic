@@ -31,6 +31,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             sidecar::sidecar_send,
+            sidecar::open_release_url,
             window::mini_enter,
             window::mini_resize,
             window::mini_set_collapsed,

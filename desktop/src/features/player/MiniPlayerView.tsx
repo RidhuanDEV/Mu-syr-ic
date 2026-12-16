@@ -91,12 +91,17 @@ export function MiniPlayerView({ onExpand, onClose }: Props) {
   const [opacityOpen, setOpacityOpen] = useState(false);
   const [syncedText, setSyncedText] = useState<string | null>(null);
   const [accent, setAccent] = useState(DEFAULT_MINI_ACCENT);
+  const [coverError, setCoverError] = useState(false);
 
   const hideTimerRef = useRef<number | null>(null);
   const pointerDownRef = useRef(false);
 
   const path = current?.path;
-  const coverSrc = current?.cover ? convertFileSrc(current.cover) : "";
+  const coverSrc = current?.cover && player.assetsReady ? convertFileSrc(current.cover) : "";
+
+  useEffect(() => {
+    setCoverError(false);
+  }, [coverSrc]);
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -343,8 +348,8 @@ export function MiniPlayerView({ onExpand, onClose }: Props) {
 
       <div className="mini__left">
         <div className="mini__head">
-          {coverSrc ? (
-            <img className="mini__cover" src={coverSrc} alt="" width={50} height={50} draggable={false} />
+          {coverSrc && !coverError ? (
+            <img key={coverSrc} className="mini__cover" src={coverSrc} alt="" width={50} height={50} draggable={false} onError={() => setCoverError(true)} />
           ) : (
             <span className="mini__cover mini__cover--empty" aria-hidden="true">
               <Icon name="note" size={20} />
