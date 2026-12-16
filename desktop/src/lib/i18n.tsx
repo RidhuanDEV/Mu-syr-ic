@@ -295,6 +295,7 @@ const en = {
   "err.offline": "You are offline. Downloaded songs still play.",
   "err.sessionExpired": "Your session ended. Sign in again.",
   "err.serverOnly": "This option is not available when the app uses a server.",
+  "err.itunesBusy": "iTunes allows 20 searches a minute. Wait a moment and try again.",
 
   "tour.step": "Step {n} of {total}",
   "tour.skip": "Skip tour",
@@ -611,6 +612,7 @@ const id: Record<MessageKey, string> = {
   "err.offline": "Kamu sedang offline. Lagu yang sudah diunduh tetap bisa diputar.",
   "err.sessionExpired": "Sesi kamu berakhir. Silakan masuk lagi.",
   "err.serverOnly": "Opsi ini tidak tersedia saat aplikasi memakai server.",
+  "err.itunesBusy": "iTunes hanya mengizinkan 20 pencarian per menit. Tunggu sebentar lalu coba lagi.",
 
   "tour.step": "Langkah {n} dari {total}",
   "tour.skip": "Lewati tur",
@@ -665,6 +667,7 @@ const ENGINE_MESSAGES: Record<string, MessageKey> = {
   [en["err.offline"]]: "err.offline",
   [en["err.sessionExpired"]]: "err.sessionExpired",
   [en["err.serverOnly"]]: "err.serverOnly",
+  [en["err.itunesBusy"]]: "err.itunesBusy",
   [en["login.wrong"]]: "login.wrong",
   [en["login.inviteWrong"]]: "login.inviteWrong",
   "Record already exists": "login.emailTaken",

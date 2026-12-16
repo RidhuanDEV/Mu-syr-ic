@@ -6,6 +6,8 @@
 //! Desktop builds of either mode also get the mini-player window modes (`window.rs`).
 
 #[cfg(any(mobile, feature = "server-mode"))]
+mod itunes;
+#[cfg(any(mobile, feature = "server-mode"))]
 mod remote;
 #[cfg(all(desktop, not(feature = "server-mode")))]
 mod sidecar;
@@ -46,6 +48,7 @@ pub fn run() {
         use tauri::Manager;
         let remote = remote::Remote::new(app.handle())?;
         app.manage(remote);
+        app.manage(itunes::Itunes::new(app.handle())?);
         Ok(())
     });
 
@@ -59,6 +62,7 @@ pub fn run() {
         remote::remote_sync,
         remote::remote_read_lyrics,
         remote::remote_local_files,
+        itunes::itunes_fetch,
         window::mini_enter,
         window::mini_resize,
         window::mini_set_collapsed,
@@ -77,7 +81,8 @@ pub fn run() {
         remote::remote_api,
         remote::remote_sync,
         remote::remote_read_lyrics,
-        remote::remote_local_files
+        remote::remote_local_files,
+        itunes::itunes_fetch
     ]);
 
     builder

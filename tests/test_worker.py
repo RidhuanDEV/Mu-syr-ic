@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from musyric import config, worker
+from musyric import config, db, worker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -198,4 +198,55 @@ class SharedServeTests(unittest.TestCase):
             self.assertEqual(saved["quality"], quality)
             self.assertEqual(Path(saved["music_dir"]), root / name / "music")
         self.assertFalse((root.parent / "evil").exists())
+
+
+class PhoneItunesTests(unittest.TestCase):
+    """Server mode: the phone fetches iTunes answers; the engine asks for the next one it needs."""
+
+    ARTIST = {"status": 200, "body": {"results": [{"artistName": "Coldplay", "artistId": 471744}]}}
+    ALBUM = {"wrapperType": "collection", "collectionId": 1, "artistName": "Coldplay", "collectionName": "Parachutes",
+             "artworkUrl100": "https://is1-ssl.mzstatic.com/a/100x100bb.jpg", "trackCount": 10, "releaseDate": "2000-07-10"}
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        patches = [mock.patch.dict(os.environ, {"MUSYRIC_MUSIC_DIR": str(self.tmp / "m")}),
+                   mock.patch.object(config, "DEFAULT_DATA_DIR", self.tmp / "d")]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        db.init_db()
+
+    def ask(self, method: str, params: dict) -> dict:
+        return worker._answer(json.dumps({"method": method, "params": params}), allow_download=method == "download")
+
+    def test_search_asks_for_each_answer_and_never_goes_online(self) -> None:
+        with mock.patch("musyric.itunes_client.requests.get", side_effect=AssertionError("went online")):
+            first = self.ask("albums", {"artist": "Coldplay", "itunes": {}})
+            key1 = first["result"]["itunes_needed"][0]
+            self.assertTrue(key1.startswith("search?") and "term=Coldplay" in key1)
+            second = self.ask("albums", {"artist": "Coldplay", "itunes": {key1: self.ARTIST}})
+            key2 = second["result"]["itunes_needed"][0]
+            self.assertTrue(key2.startswith("lookup?") and "id=471744" in key2)
+            done = self.ask("albums", {"artist": "Coldplay", "itunes": {key1: self.ARTIST, key2: {"status": 200, "body": {"results": [self.ALBUM]}}}})
+        self.assertEqual([a["album"] for a in done["result"]], ["Parachutes"])
+
+    def test_untrusted_answers_are_checked(self) -> None:
+        key = self.ask("albums", {"artist": "Coldplay", "itunes": {}})["result"]["itunes_needed"][0]
+        self.assertIn("limiting", self.ask("albums", {"artist": "Coldplay", "itunes": {key: {"status": 429, "body": None}}})["error"])
+        self.assertIn("error", self.ask("albums", {"artist": "Coldplay", "itunes": {key: "not an answer"}}))
+        self.assertIn("error", self.ask("albums", {"artist": "Coldplay", "itunes": ["not", "a", "dict"]}))
+        too_many = {f"lookup?id={n}": {"status": 200, "body": {}} for n in range(41)}
+        self.assertIn("at most 40", self.ask("albums", {"artist": "Coldplay", "itunes": too_many})["error"])
+
+    def test_download_without_the_track_answers_fails_clearly(self) -> None:
+        album = {"collection_id": 1, "artist": "Coldplay", "album": "Parachutes", "cover_url_hq": "", "track_count": 10, "year": "2000"}
+        out = self.ask("download", {"album": album, "keys": [[1, 1]], "itunes": {}})
+        self.assertEqual(out["error"], "The album's track list from iTunes is missing. Open the album again.")
+
+    def test_without_answers_the_engine_still_fetches_itself(self) -> None:
+        response = mock.Mock(status_code=200)
+        response.json.return_value = {"results": []}
+        with mock.patch("musyric.itunes_client.requests.get", return_value=response) as get:
+            self.assertEqual(self.ask("albums", {"artist": "Nobody"}), {"result": []})
+        self.assertGreater(get.call_count, 0)
 

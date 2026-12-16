@@ -54,6 +54,20 @@ func TestRegistrationNeedsTheInviteCode(t *testing.T) {
 	}
 }
 
+func TestAlbumSearchWithAnswersNeedsALogin(t *testing.T) {
+	server, err := testBareServer(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/music/albums/search", strings.NewReader(`{"artist":"Coldplay","itunes":{}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	server.Router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestMusicRoutesNeedALogin(t *testing.T) {
 	server, err := testBareServer(testConfig())
 	if err != nil {

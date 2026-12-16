@@ -19,7 +19,14 @@ type ArtistQuery struct {
 }
 type TracksInput struct {
 	Body struct {
-		Album music.Album `json:"album"`
+		Album  music.Album         `json:"album"`
+		Itunes music.ItunesAnswers `json:"itunes,omitempty" doc:"iTunes answers the app fetched; the result may then be {itunes_needed: [key]}"`
+	}
+}
+type AlbumSearchInput struct {
+	Body struct {
+		Artist string              `json:"artist" minLength:"1" maxLength:"200"`
+		Itunes music.ItunesAnswers `json:"itunes" doc:"iTunes answers the app fetched so far (start with {}); the result is either the albums or {itunes_needed: [key]}"`
 	}
 }
 type DownloadInput struct{ Body music.DownloadRequest }
@@ -92,11 +99,19 @@ var fileTypes = map[string]string{".m4a": "audio/mp4", ".jpg": "image/jpeg", ".l
 
 func (s *Server) mountMusic() {
 	register[ArtistQuery, json.RawMessage](s, "music.albums", func(ctx context.Context, in *ArtistQuery, actor *Actor) (Success[json.RawMessage], error) {
-		out, err := s.Music.Albums(ctx, actor.ID, in.Artist)
+		out, err := s.Music.Albums(ctx, actor.ID, in.Artist, nil)
+		return ok(out), err
+	})
+	register[AlbumSearchInput, json.RawMessage](s, "music.albums.search", func(ctx context.Context, in *AlbumSearchInput, actor *Actor) (Success[json.RawMessage], error) {
+		answers := in.Body.Itunes
+		if answers == nil {
+			answers = music.ItunesAnswers{}
+		}
+		out, err := s.Music.Albums(ctx, actor.ID, in.Body.Artist, answers)
 		return ok(out), err
 	})
 	register[TracksInput, json.RawMessage](s, "music.tracks", func(ctx context.Context, in *TracksInput, actor *Actor) (Success[json.RawMessage], error) {
-		out, err := s.Music.Tracks(ctx, actor.ID, in.Body.Album)
+		out, err := s.Music.Tracks(ctx, actor.ID, in.Body.Album, in.Body.Itunes)
 		return ok(out), err
 	})
 	register[DownloadInput, DownloadJob](s, "music.download.create", func(ctx context.Context, in *DownloadInput, actor *Actor) (Success[DownloadJob], error) {

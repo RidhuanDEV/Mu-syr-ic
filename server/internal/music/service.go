@@ -33,9 +33,40 @@ type Album struct {
 
 // DownloadRequest is stored as the job's request and passed to the worker unchanged.
 type DownloadRequest struct {
-	Album Album             `json:"album"`
-	Keys  [][2]int          `json:"keys" minItems:"1" maxItems:"300"`
-	URLs  map[string]string `json:"urls,omitempty"`
+	Album  Album             `json:"album"`
+	Keys   [][2]int          `json:"keys" minItems:"1" maxItems:"300"`
+	URLs   map[string]string `json:"urls,omitempty"`
+	Itunes ItunesAnswers     `json:"itunes,omitempty" doc:"iTunes answers the app fetched (the album's track lookup)"`
+}
+
+// ItunesAnswers are iTunes Search API answers a phone fetched itself, keyed like "search?term=x" or
+// "lookup?id=1&entity=song" (see musyric/itunes_client.py). Apple allows about 20 calls per minute per IP;
+// the server's one IP would hit that for everyone, so phones ask iTunes and the engine only reads the answers.
+// They are untrusted: the engine checks their shape and caps text, and they only shape the sender's own library.
+type ItunesAnswers map[string]json.RawMessage
+
+// MaxItunesAnswers bounds one request's answers (a search takes 1-6).
+const MaxItunesAnswers = 40
+
+// Validate checks the keys; the engine checks each answer's shape.
+func (a ItunesAnswers) Validate() error {
+	if len(a) > MaxItunesAnswers {
+		return invalid(fmt.Sprintf("itunes may hold at most %d answers", MaxItunesAnswers))
+	}
+	for key := range a {
+		if len(key) > 500 || !(strings.HasPrefix(key, "search?") || strings.HasPrefix(key, "lookup?")) {
+			return invalid("itunes keys must be iTunes search or lookup requests")
+		}
+	}
+	return nil
+}
+
+// withItunes adds the answers to worker params; nil answers mean "the server asks iTunes itself".
+func withItunes(params map[string]any, answers ItunesAnswers) map[string]any {
+	if answers != nil {
+		params["itunes"] = answers
+	}
+	return params
 }
 
 func (d DownloadRequest) workerParams() map[string]any {
@@ -47,7 +78,7 @@ func (d DownloadRequest) workerParams() map[string]any {
 	if len(d.URLs) > 0 {
 		params["urls"] = d.URLs
 	}
-	return params
+	return withItunes(params, d.Itunes)
 }
 
 var youtubeHosts = map[string]bool{
@@ -70,6 +101,9 @@ func (d DownloadRequest) Validate() error {
 	}
 	if a.CoverURLHQ != "" && !IsArtworkURL(a.CoverURLHQ) {
 		return invalid("album.cover_url_hq must be an iTunes artwork link")
+	}
+	if err := d.Itunes.Validate(); err != nil {
+		return err
 	}
 	if len(d.Keys) == 0 || len(d.Keys) > 300 {
 		return invalid("keys must list 1-300 tracks")
@@ -155,12 +189,17 @@ func engineFault(err error) error {
 }
 
 // Albums searches iTunes for an artist's albums (with this user's download state).
-func (s *Service) Albums(ctx context.Context, userID, artist string) (json.RawMessage, error) {
+// With answers (server mode apps) the result may be {"itunes_needed": [key]}: the app fetches that iTunes
+// request and asks again with it added.
+func (s *Service) Albums(ctx context.Context, userID, artist string, answers ItunesAnswers) (json.RawMessage, error) {
 	artist = strings.TrimSpace(artist)
 	if artist == "" || utf8.RuneCountInString(artist) > 200 {
 		return nil, invalid("artist must be 1-200 characters")
 	}
-	out, err := s.quick(ctx, userID, "albums", map[string]any{"artist": artist})
+	if err := answers.Validate(); err != nil {
+		return nil, err
+	}
+	out, err := s.quick(ctx, userID, "albums", withItunes(map[string]any{"artist": artist}, answers))
 	if err != nil {
 		return nil, engineFault(err)
 	}
@@ -168,11 +207,11 @@ func (s *Service) Albums(ctx context.Context, userID, artist string) (json.RawMe
 }
 
 // Tracks lists an album's tracks (with this user's download state).
-func (s *Service) Tracks(ctx context.Context, userID string, album Album) (json.RawMessage, error) {
-	if err := (DownloadRequest{Album: album, Keys: [][2]int{{1, 1}}}).Validate(); err != nil {
+func (s *Service) Tracks(ctx context.Context, userID string, album Album, answers ItunesAnswers) (json.RawMessage, error) {
+	if err := (DownloadRequest{Album: album, Keys: [][2]int{{1, 1}}, Itunes: answers}).Validate(); err != nil {
 		return nil, err
 	}
-	out, err := s.quick(ctx, userID, "tracks", map[string]any{"album": album})
+	out, err := s.quick(ctx, userID, "tracks", withItunes(map[string]any{"album": album}, answers))
 	if err != nil {
 		return nil, engineFault(err)
 	}

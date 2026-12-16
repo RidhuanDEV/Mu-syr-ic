@@ -1,10 +1,12 @@
 import os
 import time
 import requests
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Optional, List
+from typing import Any, Dict, Iterator, Optional, List
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 @dataclass
 class TrackInfo:
@@ -48,7 +50,77 @@ def _is_dns_failure(err: BaseException) -> bool:
     return any(marker in text for marker in _DNS_FAILURE_MARKERS)
 
 
+# --- iTunes answers fetched by someone else -------------------------------------------------------------
+# A server shares one IP between all its users, and Apple allows about 20 Search API calls per minute per IP.
+# In server mode the phone asks iTunes itself and sends the answers along; the engine runs exactly the same
+# search logic on them. When it needs an answer it was not given, it raises ItunesNeeded with the request's
+# key, the phone fetches https://itunes.apple.com/<key>, and the request is repeated with that answer added.
+# Without provided_responses() (desktop app, CLI) the engine asks iTunes itself, as before.
+
+class ItunesNeeded(Exception):
+    """The engine needs the iTunes answer for `key` (e.g. "search?entity=album&term=x")."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(f"iTunes answer needed: {key}")
+        self.key = key
+
+
+_provided: ContextVar[Optional[Dict[str, Any]]] = ContextVar("musyric_itunes_answers", default=None)
+MAX_PROVIDED_TEXT = 500  # cap on any text field taken from a provided answer
+
+
+def itunes_key(url: str, params: dict) -> str:
+    """Stable key of an iTunes request: "<search|lookup>?<sorted query>"."""
+    path = urlsplit(url).path.strip("/")
+    return f"{path}?{urlencode(sorted((k, str(v)) for k, v in params.items()))}"
+
+
+@contextmanager
+def provided_responses(answers: Dict[str, Any]) -> Iterator[None]:
+    """Serve iTunes requests from `answers` ({key: {"status": int, "body": object|null}}) in this context."""
+    token = _provided.set(answers)
+    try:
+        yield
+    finally:
+        _provided.reset(token)
+
+
+def _clean_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: (v[:MAX_PROVIDED_TEXT] if isinstance(v, str) else v) for k, v in item.items() if isinstance(k, str)}
+
+
+def _from_provided(value: Any) -> Optional[dict]:
+    """Same outcomes as a live request, from an answer the caller fetched (untrusted: shape is checked)."""
+    if not isinstance(value, dict) or not isinstance(value.get("status"), int) or isinstance(value.get("status"), bool):
+        raise ItunesError(ITUNES_SERVER_ERROR)
+    status = value["status"]
+    if status == 0:
+        raise ItunesError(ITUNES_NETWORK_ERROR)
+    if status in (403, 429):
+        raise ItunesError(ITUNES_RATE_LIMIT_ERROR)
+    if status >= 500:
+        raise ItunesError(ITUNES_SERVER_ERROR)
+    if status != 200:
+        return None
+    body = value.get("body")
+    if not isinstance(body, dict):
+        raise ItunesError(ITUNES_SERVER_ERROR)
+    results = body.get("results")
+    items = [_clean_item(r) for r in results if isinstance(r, dict)] if isinstance(results, list) else []
+    return {"resultCount": len(items), "results": items}
+
+
 def _itunes_get(url: str, params: dict) -> Optional[dict]:
+    provided = _provided.get()
+    if provided is not None:
+        key = itunes_key(url, params)
+        if key not in provided:
+            raise ItunesNeeded(key)
+        return _from_provided(provided[key])
+    return _itunes_fetch(url, params)
+
+
+def _itunes_fetch(url: str, params: dict) -> Optional[dict]:
     """Performs an iTunes API GET request. A failed connection to a resolved address is retried a few
     times; DNS failures (offline), rate limits, server errors and slow answers fail fast."""
     response = None

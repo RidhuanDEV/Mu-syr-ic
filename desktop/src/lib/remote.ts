@@ -23,6 +23,7 @@ const isSyncResult = (v: unknown): v is { downloaded: string[]; failed: string[]
 // Errors from Rust that need their own handling; the texts match en["err.offline"] and en["err.sessionExpired"].
 export const OFFLINE_MESSAGE = "You are offline. Downloaded songs still play.";
 export const SESSION_EXPIRED_MESSAGE = "Your session ended. Sign in again.";
+export const ITUNES_BUSY_MESSAGE = "iTunes allows 20 searches a minute. Wait a moment and try again.";
 
 const sessionWatchers = new Set<() => void>();
 export function onSessionExpired(watch: () => void): () => void {
@@ -37,6 +38,7 @@ function rustError(err: unknown): Error {
     return new Error(SESSION_EXPIRED_MESSAGE);
   }
   if (text === "OFFLINE") return new Error(OFFLINE_MESSAGE);
+  if (text.startsWith("ITUNES_BUSY:")) return new Error(ITUNES_BUSY_MESSAGE);
   return new Error(text);
 }
 
@@ -276,6 +278,34 @@ function stopPolling(): void {
   jobs.clear();
 }
 
+// ---- iTunes from the phone: Apple allows about 20 Search API calls a minute per IP, and a server has one IP
+// for everyone. The engine runs its search on answers this device fetched (Rust: itunes_fetch, cached and
+// rate limited); when it needs one more it answers {itunes_needed: [key]} and we ask again with it added.
+
+type ItunesAnswer = { status: number; body: unknown };
+type ItunesAnswers = Record<string, ItunesAnswer>;
+const isItunesAnswer = (v: unknown): v is ItunesAnswer => isObject(v) && isInt(v.status);
+const isItunesNeeded = (v: unknown): v is { itunes_needed: string[] } => isObject(v) && listOf(isStr)(v.itunes_needed);
+const MAX_ITUNES_ROUNDS = 8;
+
+/** The answers that produced each album's track list, sent again with its download (the job needs them). */
+const trackAnswers = new Map<number, ItunesAnswers>();
+
+async function withItunes(ask: (answers: ItunesAnswers) => Promise<unknown>): Promise<{ value: unknown; answers: ItunesAnswers }> {
+  const answers: ItunesAnswers = {};
+  for (let round = 0; round < MAX_ITUNES_ROUNDS; round++) {
+    const value = await ask(answers);
+    if (!isItunesNeeded(value)) return { value, answers };
+    for (const key of value.itunes_needed) {
+      if (key in answers) throw new Error("Unexpected answer from the server.");
+      const answer = await call("itunes_fetch", { key });
+      if (!isItunesAnswer(answer)) throw new Error("Unexpected answer from the app.");
+      answers[key] = answer;
+    }
+  }
+  throw new Error("iTunes took too long to respond. Try again.");
+}
+
 // ---- The sidecar-compatible surface.
 
 const ALBUM_FIELDS = ["collection_id", "artist", "album", "cover_url_hq", "track_count", "year"] as const;
@@ -297,15 +327,22 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       return snapshot();
     case "albums": {
       const artist = isStr(params.artist) ? params.artist : "";
-      const list = await api("GET", `/api/music/albums?artist=${encodeURIComponent(artist)}`);
-      return listOf(isAlbum)(list) ? list : [];
+      const { value } = await withItunes((itunes) => api("POST", "/api/music/albums/search", { artist, itunes }));
+      return listOf(isAlbum)(value) ? value : [];
     }
     case "tracks": {
-      const list = await api("POST", "/api/music/tracks", { album: albumBody(params.album) });
-      return list === null || listOf(isTrack)(list) ? list : null;
+      const album = albumBody(params.album);
+      const { value, answers } = await withItunes((itunes) => api("POST", "/api/music/tracks", { album, itunes }));
+      if (isInt(album.collection_id)) trackAnswers.set(album.collection_id, answers);
+      return value === null || listOf(isTrack)(value) ? value : null;
     }
     case "download": {
-      const job = await api("POST", "/api/music/downloads", { album: albumBody(params.album), keys: params.keys, urls: params.urls });
+      const album = albumBody(params.album);
+      let itunes = isInt(album.collection_id) ? trackAnswers.get(album.collection_id) : undefined;
+      if (!itunes) { // the track list was not opened in this session: fetch its answers first
+        itunes = (await withItunes((answers) => api("POST", "/api/music/tracks", { album, itunes: answers }))).answers;
+      }
+      const job = await api("POST", "/api/music/downloads", { album, keys: params.keys, urls: params.urls, itunes });
       if (!isServerJob(job)) throw new Error("Unexpected answer from the server.");
       const tracked = track(job);
       listeners?.onQueue(snapshot());

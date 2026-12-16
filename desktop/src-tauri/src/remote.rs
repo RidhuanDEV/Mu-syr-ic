@@ -366,7 +366,12 @@ pub async fn remote_register(
     sign_in(&remote, origin, &email, &password).await
 }
 
-async fn sign_in(remote: &Remote, origin: String, email: &str, password: &str) -> Result<Status, String> {
+async fn sign_in(
+    remote: &Remote,
+    origin: String,
+    email: &str,
+    password: &str,
+) -> Result<Status, String> {
     let url = Url::parse(&origin)
         .and_then(|b| b.join("/api/auth/login"))
         .map_err(|e| e.to_string())?;

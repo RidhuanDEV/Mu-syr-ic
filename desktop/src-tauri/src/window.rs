@@ -80,8 +80,16 @@ impl Default for WindowMode {
 pub struct WindowModeState(Mutex<WindowMode>);
 
 fn clamp_mini_dims(width: f64, height: f64) -> (f64, f64) {
-    let w = if width.is_finite() { width.clamp(MINI_MIN_WIDTH, MINI_MAX_WIDTH) } else { 348.0 };
-    let h = if height.is_finite() { height.clamp(MINI_MIN_HEIGHT, MINI_MAX_HEIGHT) } else { 132.0 };
+    let w = if width.is_finite() {
+        width.clamp(MINI_MIN_WIDTH, MINI_MAX_WIDTH)
+    } else {
+        348.0
+    };
+    let h = if height.is_finite() {
+        height.clamp(MINI_MIN_HEIGHT, MINI_MAX_HEIGHT)
+    } else {
+        132.0
+    };
     (w, h)
 }
 
@@ -93,18 +101,38 @@ fn monitor_work_rects(window: &WebviewWindow) -> Vec<(i32, i32, i32, i32)> {
         .into_iter()
         .map(|m| {
             let area = m.work_area();
-            (area.position.x, area.position.y, area.size.width as i32, area.size.height as i32)
+            (
+                area.position.x,
+                area.position.y,
+                area.size.width as i32,
+                area.size.height as i32,
+            )
         })
         .collect()
 }
 
-fn clamp_to_rect(x: i32, y: i32, w: i32, h: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> PhysicalPosition<i32> {
+fn clamp_to_rect(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    rx: i32,
+    ry: i32,
+    rw: i32,
+    rh: i32,
+) -> PhysicalPosition<i32> {
     let max_x = rx + (rw - w).max(0);
     let max_y = ry + (rh - h).max(0);
     PhysicalPosition::new(x.clamp(rx, max_x), y.clamp(ry, max_y))
 }
 
-fn clamp_to_monitors(window: &WebviewWindow, x: i32, y: i32, w: i32, h: i32) -> PhysicalPosition<i32> {
+fn clamp_to_monitors(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> PhysicalPosition<i32> {
     let rects = monitor_work_rects(window);
     if rects.is_empty() {
         return PhysicalPosition::new(x, y);
@@ -131,7 +159,10 @@ fn clamp_to_monitors(window: &WebviewWindow, x: i32, y: i32, w: i32, h: i32) -> 
 
 fn top_center_pos(window: &WebviewWindow, w: i32, h: i32) -> Option<PhysicalPosition<i32>> {
     let monitor = window.current_monitor().ok().flatten().or_else(|| {
-        window.available_monitors().ok().and_then(|mut ms| ms.drain(..).next())
+        window
+            .available_monitors()
+            .ok()
+            .and_then(|mut ms| ms.drain(..).next())
     })?;
     let area = monitor.work_area();
     let x = area.position.x + ((area.size.width as i32 - w) / 2).max(0);
@@ -157,13 +188,25 @@ pub fn mini_enter(
     opacity: Option<f64>,
 ) -> Result<(), String> {
     let (w, h) = clamp_mini_dims(width, height);
-    let op = opacity.filter(|v| v.is_finite()).unwrap_or(0.95).clamp(0.35, 1.0);
-    let mut mode = state.0.lock().map_err(|_| "window mode lock poisoned".to_string())?;
+    let op = opacity
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.95)
+        .clamp(0.35, 1.0);
+    let mut mode = state
+        .0
+        .lock()
+        .map_err(|_| "window mode lock poisoned".to_string())?;
     if !mode.in_mini {
         let was_maximized = window.is_maximized().unwrap_or(false);
-        let pos = window.outer_position().unwrap_or(PhysicalPosition::new(80, 80));
+        let pos = window
+            .outer_position()
+            .unwrap_or(PhysicalPosition::new(80, 80));
         let size = window.outer_size().unwrap_or(PhysicalSize::new(1120, 760));
-        mode.saved_main = Some(SavedWindowBounds { was_maximized, pos, size });
+        mode.saved_main = Some(SavedWindowBounds {
+            was_maximized,
+            pos,
+            size,
+        });
         if was_maximized {
             let _ = window.unmaximize();
         }
@@ -177,7 +220,9 @@ pub fn mini_enter(
     window.set_decorations(false).map_err(|e| e.to_string())?;
     window.set_always_on_top(true).map_err(|e| e.to_string())?;
     window.set_resizable(false).map_err(|e| e.to_string())?;
-    window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    window
+        .set_size(LogicalSize::new(w, h))
+        .map_err(|e| e.to_string())?;
 
     let scale = window.scale_factor().unwrap_or(1.0);
     let phys_w = (w * scale).round() as i32;
@@ -197,7 +242,10 @@ pub fn mini_resize(
     height: f64,
     snap_top: Option<bool>,
 ) -> Result<(), String> {
-    let mut mode = state.0.lock().map_err(|_| "window mode lock poisoned".to_string())?;
+    let mut mode = state
+        .0
+        .lock()
+        .map_err(|_| "window mode lock poisoned".to_string())?;
     if !mode.in_mini || mode.collapsed {
         return Ok(());
     }
@@ -206,7 +254,9 @@ pub fn mini_resize(
     }
     let docked_top = mode.docked_top;
     let (w, h) = clamp_mini_dims(width, height);
-    window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    window
+        .set_size(LogicalSize::new(w, h))
+        .map_err(|e| e.to_string())?;
     let scale = window.scale_factor().unwrap_or(1.0);
     let phys_w = (w * scale).round() as i32;
     let phys_h = (h * scale).round() as i32;
@@ -231,7 +281,10 @@ pub fn mini_set_collapsed(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    let mut mode = state.0.lock().map_err(|_| "window mode lock poisoned".to_string())?;
+    let mut mode = state
+        .0
+        .lock()
+        .map_err(|_| "window mode lock poisoned".to_string())?;
     if !mode.in_mini {
         return Ok(());
     }
@@ -246,7 +299,9 @@ pub fn mini_set_collapsed(
     } else {
         clamp_mini_dims(width, height)
     };
-    window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    window
+        .set_size(LogicalSize::new(w, h))
+        .map_err(|e| e.to_string())?;
     let scale = window.scale_factor().unwrap_or(1.0);
     let phys_w = (w * scale).round() as i32;
     let phys_h = (h * scale).round() as i32;
@@ -270,11 +325,18 @@ pub fn mini_set_opacity(
     state: State<'_, WindowModeState>,
     opacity: f64,
 ) -> Result<(), String> {
-    let mut mode = state.0.lock().map_err(|_| "window mode lock poisoned".to_string())?;
+    let mut mode = state
+        .0
+        .lock()
+        .map_err(|_| "window mode lock poisoned".to_string())?;
     if !mode.in_mini {
         return Ok(());
     }
-    let op = if opacity.is_finite() { opacity.clamp(0.35, 1.0) } else { 0.95 };
+    let op = if opacity.is_finite() {
+        opacity.clamp(0.35, 1.0)
+    } else {
+        0.95
+    };
     mode.opacity = op;
     let collapsed = mode.collapsed;
     apply_window_opacity(&window, if collapsed { op.max(0.8) } else { op });
@@ -283,7 +345,10 @@ pub fn mini_set_opacity(
 
 #[tauri::command]
 pub fn mini_exit(window: WebviewWindow, state: State<'_, WindowModeState>) -> Result<(), String> {
-    let mut mode = state.0.lock().map_err(|_| "window mode lock poisoned".to_string())?;
+    let mut mode = state
+        .0
+        .lock()
+        .map_err(|_| "window mode lock poisoned".to_string())?;
     mode.in_mini = false;
     mode.docked_top = true;
     mode.collapsed = false;
@@ -318,7 +383,10 @@ pub fn mini_exit(window: WebviewWindow, state: State<'_, WindowModeState>) -> Re
 #[tauri::command]
 pub fn mini_drag(window: WebviewWindow, state: State<'_, WindowModeState>) -> Result<(), String> {
     {
-        let mode = state.0.lock().map_err(|_| "window mode lock poisoned".to_string())?;
+        let mode = state
+            .0
+            .lock()
+            .map_err(|_| "window mode lock poisoned".to_string())?;
         if !mode.in_mini || mode.collapsed {
             return Ok(());
         }

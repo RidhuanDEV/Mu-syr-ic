@@ -1,7 +1,9 @@
 package music
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -151,5 +153,47 @@ func TestWorkerEnvironmentCarriesNoServerSecrets(t *testing.T) {
 	}
 	if _, _, err = engine.environment("../escape"); err == nil {
 		t.Fatal("a non-UUID user id must be refused")
+	}
+}
+
+func TestItunesAnswersValidate(t *testing.T) {
+	ok := ItunesAnswers{"search?entity=musicArtist&term=x": json.RawMessage(`{"status":200}`), "lookup?id=1": json.RawMessage(`{}`)}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]ItunesAnswers{
+		"other host path": {"https://evil.test/x": json.RawMessage(`{}`)},
+		"not search":      {"album?id=1": json.RawMessage(`{}`)},
+		"long key":        {"search?" + strings.Repeat("a", 600): json.RawMessage(`{}`)},
+	} {
+		if bad.Validate() == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+	}
+	many := ItunesAnswers{}
+	for i := 0; i <= MaxItunesAnswers; i++ {
+		many[fmt.Sprintf("lookup?id=%d", i)] = json.RawMessage(`{}`)
+	}
+	if many.Validate() == nil {
+		t.Fatal("too many answers accepted")
+	}
+	var none ItunesAnswers
+	if none.Validate() != nil {
+		t.Fatal("no answers must be fine (the server asks iTunes itself)")
+	}
+}
+
+func TestDownloadParamsCarryTheAppsItunesAnswers(t *testing.T) {
+	request := DownloadRequest{Keys: [][2]int{{1, 1}}, Itunes: ItunesAnswers{"lookup?entity=song&id=1": json.RawMessage(`{"status":200}`)}}
+	if _, ok := request.workerParams()["itunes"]; !ok {
+		t.Fatal("itunes answers were not passed to the worker")
+	}
+	request.Itunes = nil
+	if _, ok := request.workerParams()["itunes"]; ok {
+		t.Fatal("without answers the worker must fetch iTunes itself")
+	}
+	raw, err := json.Marshal(DownloadRequest{Keys: [][2]int{{1, 1}}, Itunes: ItunesAnswers{"lookup?id=1": json.RawMessage(`{"status":200}`)}})
+	if err != nil || !strings.Contains(string(raw), `"itunes"`) {
+		t.Fatalf("answers must be stored with the queued job: %s %v", raw, err)
 	}
 }

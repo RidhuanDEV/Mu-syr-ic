@@ -32,7 +32,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional
 
 from . import config, db, service, sidecar
-from .itunes_client import get_tracks
+from .itunes_client import ItunesNeeded, get_tracks, provided_responses
 
 log = logging.getLogger("musyric.worker")
 PATH_KEYS = ("path", "cover", "folder", "folder_path", "file_path")
@@ -130,6 +130,26 @@ def _methods(root: Path) -> Dict[str, Callable[[Dict[str, Any]], Any]]:
     }
 
 
+MAX_ITUNES_ANSWERS = 40
+
+
+def _call_with_itunes(name: Any, method: Callable[[Dict[str, Any]], Any], params: Dict[str, Any]) -> Any:
+    """Runs `method`; with params["itunes"] (answers the phone fetched) the engine asks no one else, and a
+    missing answer comes back as {"itunes_needed": [key]} so the phone can fetch it and ask again."""
+    answers = params.get("itunes")
+    if answers is None:
+        return method(params)
+    if not isinstance(answers, dict) or len(answers) > MAX_ITUNES_ANSWERS or not all(isinstance(k, str) for k in answers):
+        raise ValueError("itunes must be an object of at most 40 answers")
+    try:
+        with provided_responses(answers):
+            return method(params)
+    except ItunesNeeded as need:
+        if name == "download":
+            raise RuntimeError("The album's track list from iTunes is missing. Open the album again.") from need
+        return {"itunes_needed": [need.key]}
+
+
 def _answer(line: str, allow_download: bool) -> Dict[str, Any]:
     """Runs one request line; returns {"result": ...} or {"error": ...} (plus the request's id, if any)."""
     request_id: Any = None
@@ -151,7 +171,7 @@ def _answer(line: str, allow_download: bool) -> Dict[str, Any]:
         params = request.get("params") or {}
         if not isinstance(params, dict):
             raise ValueError("params must be an object")
-        result = _relativize(method(params), root)
+        result = _relativize(_call_with_itunes(name, method, params), root)
         if isinstance(result, dict) and "music_dir" in result:
             result = {k: v for k, v in result.items() if k != "music_dir"}
         answer: Dict[str, Any] = {"result": result}
