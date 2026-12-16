@@ -19,6 +19,7 @@ import type { TrackProgress } from "./features/search/TrackRow";
 import { SettingsView } from "./features/settings/SettingsView";
 import { I18nProvider, useI18n, type MessageKey, type Translate } from "./lib/i18n";
 import { connect, IS_PHONE, request, SERVER_MODE } from "./lib/engine";
+import { hapticTap, IS_ANDROID, minimizeApp, onAndroidBack } from "./lib/nativeAudio";
 import { ServerGate } from "./features/account/ServerGate";
 import { isObject, isQueueJob, isSettings, listOf, type DownloadSummary, type QueueJob, type Settings } from "./lib/types";
 import "./App.css";
@@ -154,10 +155,52 @@ function Shell() {
   }, [settings?.music_dir, markAssetsReady]);
 
   const openTab = useCallback((tab: Tab) => {
+    hapticTap("tick");
     setView(tab);
     setLastTab(tab);
     if (tab === "library") setLibraryVisited(true);
   }, []);
+  const searchBackRef = useRef<(() => boolean) | null>(null);
+  const libraryBackRef = useRef<(() => boolean) | null>(null);
+  const backStateRef = useRef({ touring, trayExpanded, view, lastTab });
+  backStateRef.current = { touring, trayExpanded, view, lastTab };
+
+  useEffect(() => {
+    if (!IS_ANDROID) return;
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void onAndroidBack(() => {
+      const s = backStateRef.current;
+      if (s.touring) {
+        setTouring(false);
+        return;
+      }
+      if (s.trayExpanded) {
+        setTrayExpanded(false);
+        return;
+      }
+      if (s.view === "nowplaying") {
+        setView(s.lastTab);
+        return;
+      }
+      if (s.view === "search" && searchBackRef.current?.()) return;
+      if (s.view === "library" && libraryBackRef.current?.()) return;
+      if (s.view !== "search") {
+        openTab("search");
+        return;
+      }
+      minimizeApp();
+    }).then((listener) => {
+      if (!listener) return;
+      if (!alive) void listener.unregister();
+      else unlisten = () => void listener.unregister();
+    }).catch(() => undefined);
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [openTab]);
+
   finishedRef.current = (s) => {
     const album = jobsRef.current.find((j) => j.job_id === s.job_id)?.album ?? "";
     const toast = summaryToast(s, album, t, engineText);
@@ -248,11 +291,11 @@ function Shell() {
           <div className="content__main">
             {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
             <div className="content__view" hidden={view !== "search"}>
-              <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} />
+              <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} backRef={searchBackRef} />
             </div>
             {libraryVisited && (
               <div className="content__view" hidden={view !== "library"}>
-                <LibraryView refreshKey={libraryRefresh} onPlayed={() => setView("nowplaying")} />
+                <LibraryView refreshKey={libraryRefresh} onPlayed={() => setView("nowplaying")} backRef={libraryBackRef} />
               </div>
             )}
             {view === "downloads" && <DownloadsView jobs={jobs} />}

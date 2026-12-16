@@ -1,0 +1,20 @@
+[default]
+description = "Allows Mu(syr)ic native Android playback, notification permission, back navigation, and haptics."
+permissions = [
+  "allow-set-queue",
+  "allow-play",
+  "allow-pause",
+  "allow-stop",
+  "allow-next",
+  "allow-previous",
+  "allow-seek",
+  "allow-set-repeat-mode",
+  "allow-set-volume",
+  "allow-get-state",
+  "allow-haptic",
+  "allow-minimize-app",
+  "allow-check-permissions",
+  "allow-request-permissions",
+  "allow-register-listener",
+  "allow-remove-listener",
+]

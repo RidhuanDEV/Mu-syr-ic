@@ -29,9 +29,10 @@ type Props = {
   progress: ReadonlyMap<string, TrackProgress>;
   jobs: QueueJob[];
   lastSummary: DownloadSummary | null;
+  backRef?: { current: (() => boolean) | null };
 };
 
-export function SearchView({ active, engineReady, progress, jobs, lastSummary }: Props) {
+export function SearchView({ active, engineReady, progress, jobs, lastSummary, backRef }: Props) {
   const { t, engine } = useI18n();
   const [query, setQuery] = useState("");
   const [lastArtist, setLastArtist] = useState("");
@@ -49,6 +50,15 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
     jobsRef.current.some((j) => j.collection_id === collectionId && (j.state === "running" || j.state === "queued"));
   const notify = useToast();
   const preview = useTrackPreview();
+
+  if (backRef) {
+    backRef.current = () => {
+      if (!selected) return false;
+      preview.stop();
+      setSelected(null);
+      return true;
+    };
+  }
 
   useEffect(() => {
     const activeIds = new Set(

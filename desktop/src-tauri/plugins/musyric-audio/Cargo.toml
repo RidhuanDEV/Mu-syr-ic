@@ -1,0 +1,13 @@
+[package]
+name = "tauri-plugin-musyric-audio"
+version = "0.1.0"
+description = "Native Android background audio playback (Media3 MediaSessionService), notification controls, back gesture, and system bars for Mu(syr)ic"
+edition = "2021"
+links = "tauri-plugin-musyric-audio"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tauri = "2"

@@ -36,7 +36,9 @@ export type QueueAction =
   | { type: "moveUpcoming"; from: number; to: number }
   /** Empty "up next" but keep the song that is playing. */
   | { type: "clearUpcoming" }
-  | { type: "clear" };
+  | { type: "clear" }
+  /** Native player moved to another index (e.g. lock-screen Next/Prev or sleep auto-advance) without reloading. */
+  | { type: "syncPos"; pos: number; wantPlay?: boolean };
 
 export const initialQueue: QueueState = { queue: [], order: [], pos: -1, loop: "off", shuffle: false, wantPlay: false, loadToken: 0 };
 
@@ -155,5 +157,11 @@ export function queueReducer(s: QueueState, a: QueueAction): QueueState {
     }
     case "clear":
       return { ...initialQueue, loop: s.loop, shuffle: s.shuffle, loadToken: s.loadToken + 1 };
+    case "syncPos": {
+      if (a.pos < 0 || a.pos >= s.order.length) return s;
+      const wantPlay = a.wantPlay ?? s.wantPlay;
+      if (a.pos === s.pos && wantPlay === s.wantPlay) return s;
+      return { ...s, pos: a.pos, wantPlay };
+    }
   }
 }

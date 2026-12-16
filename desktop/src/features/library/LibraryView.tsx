@@ -134,7 +134,11 @@ const initialMode = (): "albums" | "songs" => {
   }
 };
 
-export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPlayed: () => void }) {
+export function LibraryView({ refreshKey, onPlayed, backRef }: {
+  refreshKey: number;
+  onPlayed: () => void;
+  backRef?: { current: (() => boolean) | null };
+}) {
   const { t, engine } = useI18n();
   const player = usePlayer();
   const { addToQueue, playNext } = useQueueActions();
@@ -151,6 +155,14 @@ export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPl
   const [songs, setSongs] = useState<Load<LibrarySong[]>>({ state: "loading" });
   const [open, setOpen] = useState<HistoryEntry | null>(null);
   const [query, setQuery] = useState("");
+
+  if (backRef) {
+    backRef.current = () => {
+      if (!open) return false;
+      setOpen(null);
+      return true;
+    };
+  }
 
   const load = useCallback(async () => {
     try {

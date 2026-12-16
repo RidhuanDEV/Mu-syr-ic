@@ -30,6 +30,8 @@ tokio = { version = "1", features = ["fs", "io-util", "sync", "time"], optional 
 # The shell plugin starts the sidecar (desktop sidecar mode only); the dialog plugin picks the music folder.
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
+# Native Android background playback (Media3 MediaSessionService), back navigation, haptics, and system bars.
+tauri-plugin-musyric-audio = { path = "plugins/musyric-audio" }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls", "http2", "json", "stream"] }
