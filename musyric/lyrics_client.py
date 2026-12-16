@@ -6,7 +6,7 @@ from typing import Optional
 
 import requests
 
-USER_AGENT = "Musyric/0.1.0 (https://github.com/ilhamdsofyan/Mu-syr-ic)"
+USER_AGENT = "Musyric/0.1.1 (https://github.com/ilhamdsofyan/Mu-syr-ic)"
 
 @dataclass
 class LyricsData:
@@ -16,6 +16,25 @@ class LyricsData:
 # Synced lyrics are timed to one recording. LRCLIB's own /get matching allows about 2 s; a result
 # further off is a different edit (radio, live, extended) whose timestamps will drift.
 SYNC_TOLERANCE_S = 3
+_LRC_TS_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+
+
+def _synced_span_fits(synced: str, duration_s: Optional[int]) -> bool:
+    """Reject empty, truncated, or overlong LRC files whose timestamps mismatch the audio length."""
+    times = [
+        int(m.group(1)) * 60 + int(m.group(2)) + (float(f"0.{m.group(3)}") if m.group(3) else 0.0)
+        for m in _LRC_TS_RE.finditer(synced)
+    ]
+    if not times:
+        return False
+    if not duration_s or duration_s < 60 or len(times) < 5:
+        return True
+    max_ts = max(times)
+    if max_ts > duration_s + 15:
+        return False
+    if max_ts < duration_s * 0.65 and (duration_s - max_ts) > 45:
+        return False
+    return True
 
 
 def _from_result(data: dict, duration_s: Optional[int]) -> Optional[LyricsData]:
@@ -24,6 +43,8 @@ def _from_result(data: dict, duration_s: Optional[int]) -> Optional[LyricsData]:
     synced = data.get("syncedLyrics")
     length = data.get("duration")
     if synced and duration_s and isinstance(length, (int, float)) and abs(length - duration_s) > SYNC_TOLERANCE_S:
+        synced = None
+    if synced and not _synced_span_fits(synced, duration_s):
         synced = None
     if not plain and not synced:
         return None
@@ -100,6 +121,8 @@ def fetch_lyrics(track_name: str, artist_name: str, album_name: Optional[str] = 
     if cleaned_title and cleaned_title.lower() != track_name.lower():
         titles_to_try.append(cleaned_title)
 
+    best_plain: Optional[LyricsData] = None
+
     # 1. Try exact /api/get
     # 1a. With album & duration
     for t in titles_to_try:
@@ -113,7 +136,9 @@ def fetch_lyrics(track_name: str, artist_name: str, album_name: Optional[str] = 
             if resp.status_code == 200:
                 found = _from_result(resp.json(), duration_s)
                 if found:
-                    return found
+                    if found.synced_lyrics:
+                        return found
+                    best_plain = best_plain or found
         except Exception:
             pass
 
@@ -127,7 +152,9 @@ def fetch_lyrics(track_name: str, artist_name: str, album_name: Optional[str] = 
             if resp.status_code == 200:
                 found = _from_result(resp.json(), duration_s)
                 if found:
-                    return found
+                    if found.synced_lyrics:
+                        return found
+                    best_plain = best_plain or found
         except Exception:
             pass
 
@@ -139,7 +166,9 @@ def fetch_lyrics(track_name: str, artist_name: str, album_name: Optional[str] = 
             if resp.status_code == 200:
                 found = _from_result(resp.json(), duration_s)
                 if found:
-                    return found
+                    if found.synced_lyrics:
+                        return found
+                    best_plain = best_plain or found
         except Exception:
             pass
 
@@ -157,8 +186,7 @@ def fetch_lyrics(track_name: str, artist_name: str, album_name: Optional[str] = 
             if resp.status_code == 200:
                 results = resp.json()
                 if results and isinstance(results, list):
-                    # Sort candidates: prefer syncedLyrics, then duration proximity
-                    # Prefer synced lyrics whose length fits the audio, then the closest length.
+                    # Sort candidates: prefer valid syncedLyrics, then duration proximity
                     def sort_key(item):
                         usable = _from_result(item, duration_s)
                         has_synced = 1 if usable and usable.synced_lyrics else 0
@@ -171,9 +199,14 @@ def fetch_lyrics(track_name: str, artist_name: str, album_name: Optional[str] = 
                     for res in results:
                         found = _from_result(res, duration_s)
                         if found:
-                            return found
+                            if found.synced_lyrics:
+                                return found
+                            best_plain = best_plain or found
         except Exception:
             pass
+
+    if best_plain:
+        return best_plain
 
     # 3. Plain-lyrics fallback via lyrics.ovh
     for t in titles_to_try:

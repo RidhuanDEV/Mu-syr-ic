@@ -154,6 +154,7 @@ def download_track(layout: AlbumLayout, track: TrackInfo, on_stage: StageCallbac
         file_path=file_path, track=track, cover_path=layout.cover_path,
         total_tracks=layout.tracks_on_disc(track.disc_number), total_discs=layout.total_discs,
         plain_lyrics=lyrics.plain_lyrics, synced_lyrics=lyrics.synced_lyrics,
+        album_artist=layout.album.artist,
     )
     _record(layout, track, file_path, duration=round(actual_s, 1) if actual_s is not None else None)
     on_stage("done", warning)

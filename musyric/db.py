@@ -14,6 +14,73 @@ TrackKey = Tuple[int, int]
 _FILENAME_NUMBER_RE = re.compile(r"^(?:(\d+)-)?(\d+) - ")
 _INITIALIZED_DB_PATH: Optional[Path] = None
 
+
+def _norm_path(raw: str) -> str:
+    return os.path.normcase(os.path.normpath(raw))
+
+
+def _merge_album_into(conn: sqlite3.Connection, source_cid: int, target_cid: int) -> None:
+    """Moves non-duplicate tracks from source_cid into target_cid and removes source_cid."""
+    if source_cid == target_cid:
+        return
+    target_rows = conn.execute(
+        "SELECT disc_number, track_number, file_path FROM tracks WHERE collection_id = ?",
+        (target_cid,),
+    ).fetchall()
+    existing_keys = {(r["disc_number"], r["track_number"]) for r in target_rows}
+    existing_paths = {_norm_path(r["file_path"]) for r in target_rows}
+
+    src_rows = conn.execute(
+        "SELECT id, disc_number, track_number, file_path FROM tracks WHERE collection_id = ?",
+        (source_cid,),
+    ).fetchall()
+    for r in src_rows:
+        key = (r["disc_number"], r["track_number"])
+        norm = _norm_path(r["file_path"])
+        if key not in existing_keys and norm not in existing_paths:
+            conn.execute("UPDATE tracks SET collection_id = ? WHERE id = ?", (target_cid, r["id"]))
+            existing_keys.add(key)
+            existing_paths.add(norm)
+
+    conn.execute("DELETE FROM tracks WHERE collection_id = ?", (source_cid,))
+    conn.execute("DELETE FROM albums WHERE collection_id = ?", (source_cid,))
+
+
+def dedupe_albums_by_folder(conn: sqlite3.Connection) -> int:
+    """Merges split album rows that point to the exact same folder on disk. Returns merged count."""
+    rows = conn.execute("""
+        SELECT a.collection_id, a.artist, a.album, a.track_count, a.folder_path, COUNT(t.id) AS cnt
+        FROM albums a
+        LEFT JOIN tracks t ON t.collection_id = a.collection_id
+        WHERE a.folder_path IS NOT NULL AND a.folder_path != ''
+        GROUP BY a.collection_id
+    """).fetchall()
+
+    groups: Dict[str, List[sqlite3.Row]] = {}
+    for row in rows:
+        groups.setdefault(_norm_path(row["folder_path"]), []).append(row)
+
+    merged = 0
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        folder_artist = Path(group[0]["folder_path"]).parent.name.strip().lower()
+        canonical = max(
+            group,
+            key=lambda r: (
+                r["artist"].strip().lower() == folder_artist,
+                r["collection_id"] > 0,
+                r["cnt"],
+                r["track_count"] or 0,
+                r["collection_id"],
+            ),
+        )
+        for dup in group:
+            if dup["collection_id"] != canonical["collection_id"]:
+                _merge_album_into(conn, dup["collection_id"], canonical["collection_id"])
+                merged += 1
+    return merged
+
 _TRACKS_DDL = """
     CREATE TABLE IF NOT EXISTS {name} (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,6 +200,14 @@ def record_download(
     init_db()
     with closing(get_connection()) as conn, conn:
         conn.execute(_UPSERT_ALBUM, (collection_id, artist, album, track_count, year, str(folder_path)))
+        norm_dir = _norm_path(str(folder_path))
+        others = conn.execute(
+            "SELECT collection_id, folder_path FROM albums WHERE collection_id != ? AND folder_path IS NOT NULL AND folder_path != ''",
+            (collection_id,),
+        ).fetchall()
+        for row in others:
+            if _norm_path(row["folder_path"]) == norm_dir:
+                _merge_album_into(conn, row["collection_id"], collection_id)
         conn.execute(_UPSERT_TRACK, (collection_id, disc_number, track_number, title, str(file_path), duration))
 
 def get_album_download_status(collection_id: int, total_expected: int = 0, artist: Optional[str] = None, album: Optional[str] = None) -> Dict[str, Any]:
@@ -237,24 +312,36 @@ def sync_from_disk():
     with closing(get_connection()) as conn:
         with conn:
             prune_missing_files(conn)
+            dedupe_albums_by_folder(conn)
 
             if music_dir.exists() and MP4 is not None:
                 cursor = conn.cursor()
                 cursor.execute("SELECT file_path FROM tracks")
                 existing_paths = {
-                    os.path.normcase(os.path.normpath(r["file_path"]))
+                    _norm_path(r["file_path"])
                     for r in cursor.fetchall()
+                }
+                folder_to_cid: Dict[str, int] = {
+                    _norm_path(r["folder_path"]): r["collection_id"]
+                    for r in conn.execute(
+                        "SELECT collection_id, folder_path FROM albums WHERE folder_path IS NOT NULL AND folder_path != ''"
+                    ).fetchall()
                 }
 
                 for m4a_file in music_dir.glob("*/*/*.m4a"):
-                    norm_path = os.path.normcase(os.path.normpath(str(m4a_file)))
+                    norm_path = _norm_path(str(m4a_file))
                     if norm_path in existing_paths:
                         continue
 
                     try:
                         audio = MP4(m4a_file)
                         title = str(audio.get("\xa9nam", [m4a_file.stem])[0])
-                        artist = str(audio.get("\xa9ART", [m4a_file.parent.parent.name])[0])
+                        raw_aart = audio.get("aART")
+                        album_artist = (
+                            str(raw_aart[0]).strip()
+                            if raw_aart and str(raw_aart[0]).strip()
+                            else m4a_file.parent.parent.name
+                        )
                         album = str(audio.get("\xa9alb", [m4a_file.parent.name])[0])
                         year = str(audio.get("\xa9day", [""])[0]) if audio.get("\xa9day") else ""
                         track_number, total_tracks = _number_pair(audio.get("trkn", [(0, 0)])[0])
@@ -272,18 +359,19 @@ def sync_from_disk():
 
                         disc_number = disc_number or 1
 
-                        # Check if album already exists in DB by artist and album name
-                        cursor.execute(
-                            "SELECT collection_id FROM albums WHERE LOWER(artist) = ? AND LOWER(album) = ?",
-                            (artist.lower(), album.lower())
-                        )
-                        existing_row = cursor.fetchone()
-                        if existing_row:
-                            cid = existing_row["collection_id"]
+                        norm_folder = _norm_path(str(m4a_file.parent))
+                        if norm_folder in folder_to_cid:
+                            cid = folder_to_cid[norm_folder]
                         else:
-                            cid = _synthetic_collection_id(artist, album)
+                            cursor.execute(
+                                "SELECT collection_id FROM albums WHERE LOWER(artist) = ? AND LOWER(album) = ?",
+                                (album_artist.lower(), album.lower())
+                            )
+                            existing_row = cursor.fetchone()
+                            cid = existing_row["collection_id"] if existing_row else _synthetic_collection_id(album_artist, album)
+                            folder_to_cid[norm_folder] = cid
 
-                        cursor.execute(_UPSERT_ALBUM, (cid, artist, album, total_tracks, year, str(m4a_file.parent)))
+                        cursor.execute(_UPSERT_ALBUM, (cid, album_artist, album, total_tracks, year, str(m4a_file.parent)))
                         length = getattr(getattr(audio, "info", None), "length", None)
                         dur = round(float(length), 1) if length else None
                         cursor.execute(_UPSERT_TRACK, (cid, disc_number, track_number, title, str(m4a_file), dur))
