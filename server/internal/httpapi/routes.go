@@ -6,4 +6,5 @@ func (s *Server) mount() {
 	s.mountUsers()
 	s.mountRoles()
 	s.mountPermissions()
+	s.mountMusic()
 }

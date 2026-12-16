@@ -6,7 +6,9 @@ import (
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/auth"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/config"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db"
+	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db/musyricdb"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db/sqlc"
+	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/music"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/permission"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/role"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/user"
@@ -18,6 +20,12 @@ type Services struct {
 	Users       *user.Service
 	Roles       *role.Service
 	Permissions *permission.Service
+	Music       *music.Service
+}
+
+// MusicEngine builds the engine from configuration; cmd/api also hands it to the job runner.
+func MusicEngine(c config.Config) music.Engine {
+	return music.Engine{Python: c.MusicPython, EngineDir: c.MusicEngineDir, DataDir: c.MusicDataDir}
 }
 
 func New(
@@ -29,6 +37,14 @@ func New(
 	var q sqlc.Querier = sqlc.New(nil)
 	if pool != nil {
 		q = pool.Queries()
+	}
+	var mq musyricdb.Querier
+	if pool != nil {
+		if musicQueries, err := pool.Musyric(); err == nil {
+			mq = musicQueries
+		} else if logger != nil {
+			logger.Warn("music downloads disabled", "error", err)
+		}
 	}
 	r := &role.Service{
 		Pool:    pool,
@@ -54,6 +70,7 @@ func New(
 			Pool:    pool,
 			Queries: q,
 		},
+		Music: &music.Service{Queries: mq, Engine: MusicEngine(c)},
 	}
 }
 

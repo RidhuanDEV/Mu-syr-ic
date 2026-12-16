@@ -29,6 +29,7 @@ const (
 	RateAuth     RateGroup = "auth"
 	RatePublic   RateGroup = "public"
 	RateInternal RateGroup = "internal"
+	RateFiles    RateGroup = "files"
 )
 
 type AuditCapability string
@@ -79,6 +80,19 @@ var Definitions = []Endpoint{
 	{"permission.create", "POST", "/api/permissions", "permissions", "Create permission", "manage_permissions", false, AuditRequired, CacheOff, RateInternal, 201, AuditTransaction},
 	{"permission.update", "PATCH", "/api/permissions/{id}", "permissions", "Update permission", "manage_permissions", false, AuditRequired, CacheOff, RateInternal, 200, AuditTransaction},
 	{"permission.delete", "DELETE", "/api/permissions/{id}", "permissions", "Delete permission", "manage_permissions", false, AuditRequired, CacheOff, RateInternal, 204, AuditTransaction},
+	// Music: every route acts on the caller's own folder and jobs only (user id from the token).
+	{"music.albums", "GET", "/api/music/albums", "music", "Search an artist's albums", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
+	{"music.tracks", "POST", "/api/music/tracks", "music", "List an album's tracks", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
+	{"music.download.create", "POST", "/api/music/downloads", "music", "Queue an album download", "", false, AuditNone, CacheOff, RateInternal, 201, AuditUnsupported},
+	{"music.download.list", "GET", "/api/music/downloads", "music", "List my downloads", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
+	{"music.download.get", "GET", "/api/music/downloads/{id}", "music", "Get a download", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
+	{"music.download.cancel", "DELETE", "/api/music/downloads/{id}", "music", "Cancel a download", "", false, AuditNone, CacheOff, RateInternal, 204, AuditUnsupported},
+	{"music.library", "GET", "/api/music/library", "music", "List my songs", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
+	{"music.file", "GET", "/api/music/file", "music", "Download a song, cover or lyrics file", "", false, AuditNone, CacheOff, RateFiles, 200, AuditRead},
+	{"music.lyrics.get", "GET", "/api/music/lyrics", "music", "Read a song's lyrics", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
+	{"music.lyrics.save", "PUT", "/api/music/lyrics", "music", "Save a song's lyrics", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
+	{"music.lyrics.offset", "PUT", "/api/music/lyrics/offset", "music", "Save a lyrics sync offset", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
+	{"music.lyrics.refetch", "POST", "/api/music/lyrics/refetch", "music", "Look up a song's lyrics again", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
 }
 
 func Resolve(c config.Config) (map[EndpointID]Endpoint, error) {

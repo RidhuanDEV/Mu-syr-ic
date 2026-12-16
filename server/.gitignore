@@ -29,3 +29,4 @@ coverage.out
 /docs/DOTNET-ENTERPRISE-TEMPLATE-PROMPT.md
 
 !.env.mysql.example
+/data/

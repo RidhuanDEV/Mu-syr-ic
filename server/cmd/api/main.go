@@ -15,6 +15,7 @@ import (
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/config"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/httpapi"
+	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/music"
 )
 
 func main() {
@@ -56,6 +57,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// The download runner shares the API's shutdown signal and finishes (handing back unfinished jobs)
+	// before the database pool closes.
+	runnerDone := make(chan struct{})
+	if c.MusicJobsEnabled && services.Music.Queries != nil {
+		runner := &music.Runner{Queries: services.Music.Queries, Engine: app.MusicEngine(c), Logger: logger.With("component", "music-runner"), Concurrency: c.MusicWorkerConcurrency}
+		go func() { defer close(runnerDone); runner.Run(ctx) }()
+		logger.Info("music download runner started", "concurrency", c.MusicWorkerConcurrency)
+	} else {
+		close(runnerDone)
+	}
+	defer func() { cancel(); <-runnerDone }()
 	var handler http.Handler = server.Router
 	httpServer := &http.Server{Addr: fmt.Sprintf(":%d", c.Port), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	logger.Info("HTTP server listening", "port", c.Port)

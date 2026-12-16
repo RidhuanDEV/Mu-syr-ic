@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db/migrations"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db/sqlc"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -66,7 +68,24 @@ func TestFreshDatabaseUpgradePreservesExistingData(t *testing.T) {
 		t.Fatal("upgrade changed fixture", err)
 	}
 	var version int64
-	if err = pool.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil || version != 5 {
+	if err = pool.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil || version != latestMigration(t) {
 		t.Fatal("upgrade did not reach latest migration", version, err)
 	}
+}
+
+// latestMigration reads the highest Goose version from the embedded files, so adding a migration needs no test edit.
+func latestMigration(t *testing.T) int64 {
+	t.Helper()
+	entries, err := migrations.FS.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var latest int64
+	for _, e := range entries {
+		prefix, _, found := strings.Cut(e.Name(), "_")
+		if version, convErr := strconv.ParseInt(prefix, 10, 64); found && convErr == nil && version > latest {
+			latest = version
+		}
+	}
+	return latest
 }

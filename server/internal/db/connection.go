@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db/musyricdb"
 	mysqlsqlc "github.com/RidhuanDEV/Mu-syr-ic/server/internal/db/mysql/sqlc"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/db/sqlc"
 	"github.com/go-sql-driver/mysql"
@@ -23,6 +24,8 @@ import (
 type Connection interface {
 	Queries() sqlc.Querier
 	Transaction(context.Context, func(sqlc.Querier) error) error
+	// Musyric returns the download-job queries. They exist for PostgreSQL only.
+	Musyric() (musyricdb.Querier, error)
 	Ping(context.Context) error
 	Close()
 }
@@ -33,6 +36,10 @@ func WrapPostgreSQL(pool *pgxpool.Pool) Connection { return &postgresConnection{
 func (c *postgresConnection) Queries() sqlc.Querier {
 	var q sqlc.Querier = sqlc.New(c.pool)
 	return q
+}
+func (c *postgresConnection) Musyric() (musyricdb.Querier, error) {
+	var q musyricdb.Querier = musyricdb.New(c.pool)
+	return q, nil
 }
 func (c *postgresConnection) Ping(ctx context.Context) error { return c.pool.Ping(ctx) }
 func (c *postgresConnection) Close()                         { c.pool.Close() }
@@ -48,6 +55,9 @@ type mysqlConnection struct{ pool *sql.DB }
 func (c *mysqlConnection) Queries() sqlc.Querier {
 	var q sqlc.Querier = &mysqlQueries{mysqlsqlc.New(c.pool)}
 	return q
+}
+func (c *mysqlConnection) Musyric() (musyricdb.Querier, error) {
+	return nil, errors.New("music downloads require DB_PROVIDER=postgresql")
 }
 func (c *mysqlConnection) Ping(ctx context.Context) error { return c.pool.PingContext(ctx) }
 func (c *mysqlConnection) Close()                         { _ = c.pool.Close() }

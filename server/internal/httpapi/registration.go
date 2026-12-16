@@ -177,7 +177,7 @@ func (s *Server) documentErrors() {
 			write := ep.Method != http.MethodGet
 			allowed[400] = write || len(op.Parameters) > 0
 			allowed[401] = !ep.Public || ep.ID == "auth.login" || ep.ID == "auth.refresh"
-			allowed[403] = ep.Permission != "" || ep.ID == "auth.refresh" || ep.ID == "auth.logout"
+			allowed[403] = ep.Permission != "" || ep.ID == "auth.refresh" || ep.ID == "auth.logout" || ep.ID == "auth.register"
 			allowed[404] = strings.Contains(path, "{")
 			// Unique violations and serialization conflicts on any write.
 			allowed[409] = write

@@ -27,6 +27,29 @@ sql:
             go_type:
               type: "string"
               pointer: true
+  # Musyric download jobs: PostgreSQL only, kept out of the shared Querier so the MySQL adapter is unchanged.
+  - engine: "postgresql"
+    schema: "internal/db/migrations"
+    queries: "internal/db/musyric/queries"
+    gen:
+      go:
+        package: "musyricdb"
+        out: "internal/db/musyricdb"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
+        emit_interface: true
+        overrides:
+          - db_type: "timestamptz"
+            go_type: { import: "database/sql", type: "NullTime" }
+          - db_type: "timestamptz"
+            nullable: true
+            go_type: { import: "database/sql", type: "NullTime" }
+          - db_type: "text"
+            nullable: true
+            go_type: { import: "database/sql", type: "NullString" }
+          - db_type: "uuid"
+            go_type: "string"
   - engine: "mysql"
     schema: "internal/db/mysql/migrations"
     queries: "internal/db/mysql/queries"

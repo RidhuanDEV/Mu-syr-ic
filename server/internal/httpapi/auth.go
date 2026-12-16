@@ -2,10 +2,15 @@ package httpapi
 
 import (
 	"context"
+
+	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/fault"
 )
 
 func (s *Server) mountAuth() {
 	register[RegisterInput, AuthUser](s, "auth.register", func(ctx context.Context, input *RegisterInput, _ *Actor) (Success[AuthUser], error) {
+		if !s.Config.RegistrationEnabled {
+			return Success[AuthUser]{}, fault.New(fault.Forbidden, "Sign-up is closed. Ask the admin for an account.")
+		}
 		b := input.Body
 		user, err := s.Auth.Register(
 			ctx,

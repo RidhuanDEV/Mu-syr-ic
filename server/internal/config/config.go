@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -72,6 +73,14 @@ type Config struct {
 	SMTPPassword           string
 	SMTPFrom               string
 	SMTPAllowlist          string
+	// RegistrationEnabled opens POST /api/auth/register to anyone. Off by default: an admin creates accounts.
+	RegistrationEnabled bool
+	// Music engine (Python worker in the repository's musyric package) and per-user storage.
+	MusicDataDir           string
+	MusicPython            string
+	MusicEngineDir         string
+	MusicWorkerConcurrency int
+	MusicJobsEnabled       bool
 }
 
 var (
@@ -223,12 +232,13 @@ func Load() (Config, error) {
 	if c.OTelEnabled, err = boolean("OTEL_ENABLED", false); err != nil {
 		return c, fmt.Errorf("OTEL_ENABLED: %w", err)
 	}
-	for _, group := range []string{"AUTH", "PUBLIC", "INTERNAL"} {
+	// FILES: song, cover and lyrics downloads, so syncing a library does not use up the INTERNAL limit.
+	for _, group := range []string{"AUTH", "PUBLIC", "INTERNAL", "FILES"} {
 		window, e := integer("RATE_LIMIT_"+group+"_WINDOW_MS", 900000)
 		if e != nil {
 			return c, e
 		}
-		maximum, e := integer("RATE_LIMIT_"+group+"_MAX", map[string]int{"AUTH": 20, "PUBLIC": 100, "INTERNAL": 300}[group])
+		maximum, e := integer("RATE_LIMIT_"+group+"_MAX", map[string]int{"AUTH": 20, "PUBLIC": 100, "INTERNAL": 300, "FILES": 3000}[group])
 		if e != nil {
 			return c, e
 		}
@@ -353,6 +363,24 @@ func Load() (Config, error) {
 	c.Operations, err = loadOperations()
 	if err != nil {
 		return c, err
+	}
+	if c.RegistrationEnabled, err = boolean("REGISTRATION_ENABLED", false); err != nil {
+		return c, fmt.Errorf("REGISTRATION_ENABLED: %w", err)
+	}
+	c.MusicDataDir = getenv("MUSIC_DATA_DIR", "./data/users")
+	c.MusicPython = getenv("MUSIC_PYTHON", "python3")
+	c.MusicEngineDir = getenv("MUSIC_ENGINE_DIR", "..")
+	if c.Environment == "production" && (!filepath.IsAbs(c.MusicDataDir) || !filepath.IsAbs(c.MusicEngineDir)) {
+		return c, errors.New("MUSIC_DATA_DIR and MUSIC_ENGINE_DIR must be absolute paths in production")
+	}
+	if c.MusicWorkerConcurrency, err = integer("MUSIC_WORKER_CONCURRENCY", 2); err != nil {
+		return c, err
+	}
+	if c.MusicWorkerConcurrency < 1 || c.MusicWorkerConcurrency > 4 {
+		return c, errors.New("MUSIC_WORKER_CONCURRENCY must be between 1 and 4")
+	}
+	if c.MusicJobsEnabled, err = boolean("MUSIC_JOBS_ENABLED", true); err != nil {
+		return c, fmt.Errorf("MUSIC_JOBS_ENABLED: %w", err)
 	}
 	return c, nil
 }
