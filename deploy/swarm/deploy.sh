@@ -78,6 +78,10 @@ roll_out() { # tag
   # Migrations are additive (expand first), so the new API may already be starting.
   docker run --rm --network "${STACK}_internal" -e DATABASE_URL="$DATABASE_URL" --entrypoint migrate "$MUSYRIC_IMAGE" >/dev/null \
     || { log "migration failed"; return 1; }
+  # Roles and permissions (idempotent upserts; no account is created without ADMIN_/USER_ variables).
+  # Sign-up needs the "user" role, so this runs on every deploy.
+  docker run --rm --network "${STACK}_internal" -e DATABASE_URL="$DATABASE_URL" -e NODE_ENV=production \
+    --entrypoint seed "$MUSYRIC_IMAGE" >/dev/null || { log "seeding roles failed"; return 1; }
   wait_healthy api "$MUSYRIC_IMAGE" 240 || { log "api did not become healthy on $1"; return 1; }
 }
 
