@@ -52,7 +52,8 @@ func pythonForTests(t *testing.T) string {
 		return p
 	}
 	for _, name := range []string{"python3", "python"} {
-		if p, err := exec.LookPath(name); err == nil {
+		// LookPath alone is not enough: Windows has store aliases named python3.exe that do not run.
+		if p, err := exec.LookPath(name); err == nil && exec.Command(p, "-c", "pass").Run() == nil {
 			return p
 		}
 	}
