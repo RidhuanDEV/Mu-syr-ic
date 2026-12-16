@@ -19,6 +19,7 @@ type PlayerApi = {
   enqueue: (items: PlayItem[]) => void;
   playAt: (index: number) => void;
   toggle: () => void;
+  pause: () => void;
   stop: () => void;
   next: () => void;
   previous: () => void;
@@ -277,6 +278,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       enqueue: (items) => dispatch({ type: "enqueue", items }),
       playAt: (index) => dispatch({ type: "playAt", index }),
       toggle: () => (playing ? dispatch({ type: "pause" }) : resumeOrPlay()),
+      pause: () => {
+        dispatch({ type: "pause" });
+        audio.pause();
+      },
       stop: () => {
         dispatch({ type: "pause" });
         audio.pause();

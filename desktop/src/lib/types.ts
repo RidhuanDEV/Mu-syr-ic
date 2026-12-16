@@ -21,6 +21,7 @@ export type Track = {
   year: string;
   genre: string;
   disc_number: number;
+  preview_url: string;
   downloaded: boolean;
   also_in: string[];
 };
@@ -121,8 +122,8 @@ export const isAlbum = (v: unknown): v is Album =>
 
 export const isTrack = (v: unknown): v is Track =>
   isObject(v) && isStr(v.title) && isStr(v.artist) && isStr(v.album) && isInt(v.track_number) &&
-  isInt(v.duration_ms) && isStr(v.year) && isStr(v.genre) && isInt(v.disc_number) && isBool(v.downloaded) &&
-  Array.isArray(v.also_in) && v.also_in.every(isStr);
+  isInt(v.duration_ms) && isStr(v.year) && isStr(v.genre) && isInt(v.disc_number) && isStr(v.preview_url) &&
+  isBool(v.downloaded) && Array.isArray(v.also_in) && v.also_in.every(isStr);
 
 export const isHistoryEntry = (v: unknown): v is HistoryEntry =>
   isObject(v) && isInt(v.collection_id) && isStr(v.artist) && isStr(v.album) &&

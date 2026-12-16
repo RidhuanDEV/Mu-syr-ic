@@ -96,6 +96,7 @@ def download_track(layout: AlbumLayout, track: TrackInfo, on_stage: StageCallbac
     """
     file_path = layout.path_for(track)
     if file_path.exists() and url is None:
+        actual_s = _audio_seconds(file_path)
         _record(layout, track, file_path, duration=round(actual_s, 1) if actual_s is not None else None)
         on_stage("skipped")
         return "skipped"

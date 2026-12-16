@@ -196,7 +196,7 @@ function Shell() {
         <div className="content__main">
           {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
           <div className="content__view" hidden={view !== "search"}>
-            <SearchView engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} />
+            <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} />
           </div>
           {libraryVisited && (
             <div className="content__view" hidden={view !== "library"}>

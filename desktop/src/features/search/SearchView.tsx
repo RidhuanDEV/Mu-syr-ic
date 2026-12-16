@@ -11,6 +11,7 @@ import {
   type Album, type DownloadSummary, type QueueJob, type Track, type TrackKey,
 } from "../../lib/types";
 import { TrackRow, type TrackProgress } from "./TrackRow";
+import { useTrackPreview } from "./useTrackPreview";
 
 // Same estimate as the CLI: AAC at the default 256 kbps.
 const estimateMb = (ms: number): number => (ms / 1000) * 256 / 8 / 1024;
@@ -22,15 +23,18 @@ export const progressKey = (collectionId: number, disc: number, track: number): 
 
 
 type Props = {
+  active: boolean;
   engineReady: boolean;
   progress: ReadonlyMap<string, TrackProgress>;
   jobs: QueueJob[];
   lastSummary: DownloadSummary | null;
 };
 
-export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) {
+export function SearchView({ active, engineReady, progress, jobs, lastSummary }: Props) {
   const { t, engine } = useI18n();
   const [query, setQuery] = useState("");
+  const [lastArtist, setLastArtist] = useState("");
+  const [coverAttempt, setCoverAttempt] = useState(0);
   const [albums, setAlbums] = useState<Load<Album[]>>({ state: "idle" });
   const [selected, setSelected] = useState<Album | null>(null);
   const [tracks, setTracks] = useState<Load<Track[] | null>>({ state: "idle" });
@@ -38,6 +42,11 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
   const searchReqRef = useRef(0);
   const tracksReqRef = useRef(0);
   const notify = useToast();
+  const preview = useTrackPreview();
+
+  useEffect(() => {
+    if (!active) preview.stop();
+  }, [active, preview.stop]);
 
   const loadTracks = useCallback(async (album: Album, preselect: boolean) => {
     const seq = ++tracksReqRef.current;
@@ -62,12 +71,13 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
     if (lastSummary && selected && lastSummary.collection_id === selected.collection_id) void loadTracks(selected, false);
   }, [lastSummary, selected, loadTracks]);
 
-  async function search(e: FormEvent) {
-    e.preventDefault();
-    const artist = query.trim();
+  async function runSearch(artist: string) {
     if (!artist) return;
+    preview.stop();
     const seq = ++searchReqRef.current;
     tracksReqRef.current++;
+    setLastArtist(artist);
+    setCoverAttempt((c) => c + 1);
     setAlbums({ state: "loading" });
     setSelected(null);
     setTracks({ state: "idle" });
@@ -81,9 +91,21 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
     }
   }
 
+  function search(e: FormEvent) {
+    e.preventDefault();
+    void runSearch(query.trim());
+  }
+
   function openAlbum(album: Album) {
+    preview.stop();
     setSelected(album);
     void loadTracks(album, true);
+  }
+
+  function retryTracks() {
+    if (!selected) return;
+    setCoverAttempt((c) => c + 1);
+    void loadTracks(selected, true);
   }
 
   async function enqueue(keys: number[][], urls?: Record<string, string>) {
@@ -125,14 +147,21 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
         <div className="albums__body" data-tour="albums">
           {albums.state === "idle" && <p className="muted pad">{t("search.idle")}</p>}
           {albums.state === "loading" && <p className="muted pad">{t("search.loading")}</p>}
-          {albums.state === "error" && <p className="error pad" role="alert">{t("search.error", { message: engine(albums.message) })}</p>}
-          {albums.state === "ok" && albums.data.length === 0 && <p className="muted pad">{t("search.empty", { q: query.trim() })}</p>}
+          {albums.state === "error" && (
+            <div className="search-error">
+              <p className="error" role="alert">{engine(albums.message)}</p>
+              <Button variant="ghost" disabled={!engineReady} onClick={() => void runSearch(lastArtist)}>
+                {t("search.retry")}
+              </Button>
+            </div>
+          )}
+          {albums.state === "ok" && albums.data.length === 0 && <p className="muted pad">{t("search.empty", { q: lastArtist })}</p>}
           {albums.state === "ok" && albums.data.length > 0 && (
             <ul className="album-list">
               {albums.data.map((a) => (
                 <li key={a.collection_id}>
                   <Button variant="row" aria-current={selected?.collection_id === a.collection_id || undefined} onClick={() => openAlbum(a)}>
-                    <img src={thumb(a.cover_url_hq)} alt="" width={48} height={48} loading="lazy" />
+                    <img key={`${a.collection_id}-${coverAttempt}`} src={thumb(a.cover_url_hq)} alt="" width={48} height={48} loading="lazy" />
                     <span className="album-row__text">
                       <span className="album-row__title">{a.album}</span>
                       <span className="muted">{[a.year, t("search.tracks", { n: a.track_count })].filter(Boolean).join(" · ")}</span>
@@ -152,7 +181,7 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
         {selected && (
           <>
             <div className="detail__head">
-              <img src={selected.cover_url_hq} alt={t("search.coverAlt", { album: selected.album })} width={120} height={120} className="detail__cover" />
+              <img key={`${selected.collection_id}-${coverAttempt}`} src={selected.cover_url_hq} alt={t("search.coverAlt", { album: selected.album })} width={120} height={120} className="detail__cover" />
               <div>
                 <p className="eyebrow">{t("search.albumEyebrow", { n: selected.track_count })}</p>
                 <h2>{selected.album}</h2>
@@ -161,7 +190,14 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
             </div>
 
             {tracks.state === "loading" && <p className="muted pad">{t("search.loadingTracks")}</p>}
-            {tracks.state === "error" && <p className="error pad" role="alert">{engine(tracks.message)}</p>}
+            {tracks.state === "error" && (
+              <div className="search-error">
+                <p className="error" role="alert">{engine(tracks.message)}</p>
+                <Button variant="ghost" disabled={!engineReady} onClick={retryTracks}>
+                  {t("search.retry")}
+                </Button>
+              </div>
+            )}
             {tracks.state === "ok" && tracks.data === null && <p className="error pad" role="alert">{t("search.noTracks")}</p>}
             {trackList.length > 0 && (
               <>
@@ -180,6 +216,9 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
                     return (
                       <TrackRow key={key} track={x} number={number} checked={checked.has(key)}
                         progress={progress.get(progressKey(selected.collection_id, x.disc_number, x.track_number))}
+                        previewStatus={preview.activeKey === key ? preview.status : "idle"}
+                        previewProgress={preview.activeKey === key ? preview.progress : 0}
+                        onPreviewToggle={() => preview.toggle(key, x.preview_url)}
                         onToggle={(on) => toggle(key, on)} onRetry={() => enqueueOrNotify(one)}
                         onLink={(url) => enqueue(one, { [key]: url })} />
                     );

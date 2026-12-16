@@ -30,6 +30,7 @@ const en = {
   "search.coverAlt": "Cover of {album}",
   "search.loadingTracks": "Loading the track list…",
   "search.noTracks": "iTunes returned no tracks for this album. Try another edition.",
+  "search.retry": "Retry",
   "search.selectAll": "Select all",
   "search.selectedSize": "{n} selected · ~{mb} MB",
   "search.downloadNone": "Download",
@@ -59,6 +60,11 @@ const en = {
   "track.linkLabel": "YouTube link for {title}",
   "track.linkDownload": "Download",
   "track.cancel": "Cancel",
+  "track.previewPlay": "Preview {title}",
+  "track.previewStop": "Stop preview of {title}",
+  "track.previewUnavailable": "No preview available",
+  "track.previewLoading": "Loading preview…",
+  "track.previewError": "Could not play preview.",
 
   "detail.uncertain": "Uncertain YouTube match. Listen to check it is the right song.",
   "detail.noResults": "YouTube search returned no results for this title.",
@@ -77,6 +83,10 @@ const en = {
   "err.engineUnexpected": "Unexpected answer from the download engine.",
   "err.engineNotRunning": "The download engine is not running.",
   "err.noTracks": "iTunes returned no tracks for this album.",
+  "err.itunesNetwork": "Could not reach iTunes. Check your internet connection or DNS and try again.",
+  "err.itunesTimeout": "iTunes took too long to respond. Try again.",
+  "err.itunesRateLimit": "iTunes is temporarily limiting requests. Wait a moment and try again.",
+  "err.itunesServer": "iTunes returned a temporary server error. Try again.",
 
   "dl.title": "Downloads",
   "dl.cancelAll": "Cancel all",
@@ -288,6 +298,7 @@ const id: Record<MessageKey, string> = {
   "search.coverAlt": "Sampul {album}",
   "search.loadingTracks": "Memuat daftar lagu…",
   "search.noTracks": "iTunes tidak mengembalikan lagu untuk album ini. Coba edisi lain.",
+  "search.retry": "Coba lagi",
   "search.selectAll": "Pilih semua",
   "search.selectedSize": "{n} dipilih · ~{mb} MB",
   "search.downloadNone": "Unduh",
@@ -317,6 +328,11 @@ const id: Record<MessageKey, string> = {
   "track.linkLabel": "Tautan YouTube untuk {title}",
   "track.linkDownload": "Unduh",
   "track.cancel": "Batal",
+  "track.previewPlay": "Pratinjau {title}",
+  "track.previewStop": "Hentikan pratinjau {title}",
+  "track.previewUnavailable": "Pratinjau tidak tersedia",
+  "track.previewLoading": "Memuat pratinjau…",
+  "track.previewError": "Gagal memutar pratinjau.",
 
   "detail.uncertain": "Hasil YouTube kurang pasti. Dengarkan untuk memastikan lagunya benar.",
   "detail.noResults": "Pencarian YouTube tidak menemukan hasil untuk judul ini.",
@@ -335,6 +351,10 @@ const id: Record<MessageKey, string> = {
   "err.engineUnexpected": "Jawaban tak terduga dari mesin unduh.",
   "err.engineNotRunning": "Mesin unduh tidak berjalan.",
   "err.noTracks": "iTunes tidak mengembalikan lagu untuk album ini.",
+  "err.itunesNetwork": "Tidak dapat menghubungi iTunes. Periksa koneksi internet atau DNS, lalu coba lagi.",
+  "err.itunesTimeout": "iTunes terlalu lama merespons. Coba lagi.",
+  "err.itunesRateLimit": "iTunes sedang membatasi permintaan sementara. Tunggu sebentar lalu coba lagi.",
+  "err.itunesServer": "iTunes mengalami gangguan server sementara. Coba lagi.",
 
   "dl.title": "Unduhan",
   "dl.cancelAll": "Batalkan semua",
@@ -546,6 +566,10 @@ const ENGINE_MESSAGES: Record<string, MessageKey> = {
   [en["err.engineUnexpected"]]: "err.engineUnexpected",
   "the download engine is not running": "err.engineNotRunning",
   "iTunes returned no tracks for this album": "err.noTracks",
+  [en["err.itunesNetwork"]]: "err.itunesNetwork",
+  [en["err.itunesTimeout"]]: "err.itunesTimeout",
+  [en["err.itunesRateLimit"]]: "err.itunesRateLimit",
+  [en["err.itunesServer"]]: "err.itunesServer",
 };
 const SEARCH_FAILED_PREFIX = "YouTube search failed: ";
 
