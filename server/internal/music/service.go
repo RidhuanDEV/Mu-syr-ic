@@ -121,14 +121,14 @@ func IsYouTubeURL(raw string) bool {
 type Service struct {
 	Queries musyricdb.Querier
 	Engine  Engine
-	Live    *LivePool // optional: warm per-user processes for quick requests
+	Shared  *SharedEngine // optional: one warm engine process for every user's quick requests
 }
 
-// quick runs a short request in the user's live engine, or one-shot when the pool is off, full, or its
-// process died before answering. Downloads never come here.
+// quick runs a short request in the shared engine, or one-shot when it is off or could not answer.
+// Downloads never come here.
 func (s *Service) quick(ctx context.Context, userID, method string, params any) (json.RawMessage, error) {
-	if s.Live != nil {
-		out, err := s.Live.Call(ctx, userID, method, params)
+	if s.Shared != nil {
+		out, err := s.Shared.Call(ctx, userID, method, params)
 		if !errors.Is(err, errLiveUnavailable) {
 			return out, err
 		}

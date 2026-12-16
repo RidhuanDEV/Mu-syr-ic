@@ -70,16 +70,16 @@ func New(
 			Pool:    pool,
 			Queries: q,
 		},
-		Music: &music.Service{Queries: mq, Engine: MusicEngine(c), Live: musicLive(c)},
+		Music: &music.Service{Queries: mq, Engine: MusicEngine(c), Shared: musicShared(c)},
 	}
 }
 
-// musicLive keeps per-user engine processes warm for quick requests; nil (disabled) when MUSIC_LIVE_ENGINES=0.
-func musicLive(c config.Config) *music.LivePool {
-	if c.MusicLiveEngines == 0 {
+// musicShared keeps one engine process warm for every user's quick requests; nil (off) when MUSIC_ENGINE_THREADS=0.
+func musicShared(c config.Config) *music.SharedEngine {
+	if c.MusicEngineThreads == 0 {
 		return nil
 	}
-	return &music.LivePool{Engine: MusicEngine(c), MaxProcs: c.MusicLiveEngines}
+	return &music.SharedEngine{Engine: MusicEngine(c), Threads: c.MusicEngineThreads}
 }
 
 func days(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }

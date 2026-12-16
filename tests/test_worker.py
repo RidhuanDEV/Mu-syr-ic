@@ -131,3 +131,71 @@ class ServeModeTests(unittest.TestCase):
             self.assertNotIn("id", broken)
             self.assertIn("error", broken)
 
+
+class SharedServeTests(unittest.TestCase):
+    """One --serve process for every user: folders are per request and per thread."""
+
+    def test_user_folders_are_thread_local(self) -> None:
+        import threading
+        root = Path(tempfile.mkdtemp())
+        barrier = threading.Barrier(8)
+        seen: dict = {}
+
+        def probe(n: int) -> None:
+            data, music = root / f"u{n}" / "engine", root / f"u{n}" / "music"
+            with config.user_folders(data, music):
+                barrier.wait()  # every thread is inside its own scope at the same time
+                seen[n] = (config.get_db_path().parent, config.forced_music_dir(), config.get_output_dir())
+
+        threads = [threading.Thread(target=probe, args=(n,)) for n in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        for n in range(8):
+            self.assertEqual(seen[n], (root / f"u{n}" / "engine", root / f"u{n}" / "music", root / f"u{n}" / "music"))
+        self.assertIsNone(config.forced_music_dir() if not os.getenv("MUSYRIC_MUSIC_DIR") else None)
+
+    def test_folders_outside_the_users_root_are_refused(self) -> None:
+        root = Path(tempfile.mkdtemp()).resolve()
+        ok = worker._folders_of({"user": {"data_dir": str(root / "a" / "engine"), "music_dir": str(root / "a" / "music")}}, root)
+        self.assertEqual(ok.music_dir, root / "a" / "music")
+        bad = [
+            {},
+            {"user": {"data_dir": "rel/engine", "music_dir": "rel/music"}},
+            {"user": {"data_dir": str(root / "a" / "engine"), "music_dir": str(root / "b" / "music")}},
+            {"user": {"data_dir": str(root / "a" / ".." / "b" / "engine"), "music_dir": str(root / "b" / "music")}},
+            {"user": {"data_dir": str(root.parent / "x" / "engine"), "music_dir": str(root.parent / "x" / "music")}},
+            {"user": {"data_dir": str(root / "a" / "db"), "music_dir": str(root / "a" / "music")}},
+            {"user": {"data_dir": str(root / "engine"), "music_dir": str(root / "music")}},
+        ]
+        for request in bad:
+            with self.assertRaises(ValueError, msg=str(request)):
+                worker._folders_of(request, root)
+
+    def test_shared_process_keeps_each_users_settings(self) -> None:
+        root = Path(tempfile.mkdtemp()).resolve()
+        users = {name: {"data_dir": str(root / name / "engine"), "music_dir": str(root / name / "music")} for name in ("alice", "bob")}
+        lines = [
+            {"id": 1, "user": users["alice"], "method": "set_quality", "params": {"quality": "128"}},
+            {"id": 2, "user": users["bob"], "method": "set_quality", "params": {"quality": "192"}},
+            {"id": 3, "user": users["alice"], "method": "download", "params": {}},
+            {"id": 4, "user": {"data_dir": str(root.parent / "evil" / "engine"), "music_dir": str(root.parent / "evil" / "music")}, "method": "settings"},
+        ]
+        env = dict(os.environ, MUSYRIC_USERS_ROOT=str(root), PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+        env.pop("MUSYRIC_DATA_DIR", None)
+        env.pop("MUSYRIC_MUSIC_DIR", None)
+        proc = subprocess.run([sys.executable, "-m", "musyric.worker", "--serve"], input="\n".join(json.dumps(l) for l in lines) + "\n",
+                              capture_output=True, text=True, env=env, timeout=60)
+        answers = {a["id"]: a for a in (json.loads(l) for l in proc.stdout.splitlines() if l.strip())}
+        self.assertEqual(set(answers), {1, 2, 3, 4}, proc.stderr[-500:])
+        self.assertEqual(answers[1]["result"]["quality"], "128")
+        self.assertEqual(answers[2]["result"]["quality"], "192")
+        self.assertEqual(answers[3], {"error": "downloads run in their own process", "id": 3})
+        self.assertIn("outside", answers[4]["error"])
+        for name, quality in (("alice", "128"), ("bob", "192")):
+            saved = json.loads((root / name / "engine" / "settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["quality"], quality)
+            self.assertEqual(Path(saved["music_dir"]), root / name / "music")
+        self.assertFalse((root.parent / "evil").exists())
+

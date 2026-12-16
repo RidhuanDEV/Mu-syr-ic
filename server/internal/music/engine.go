@@ -50,27 +50,33 @@ func (e Engine) UserDirs(userID string) (musicDir, dataDir string, err error) {
 	return filepath.Join(base, "music"), filepath.Join(base, "engine"), nil
 }
 
-// environment returns the worker's environment and its home folder (the user's base folder).
-func (e Engine) environment(userID string) ([]string, string, error) {
-	musicDir, dataDir, err := e.UserDirs(userID)
-	if err != nil {
-		return nil, "", err
-	}
+// baseEnvironment is what every engine process gets: the allowlisted variables and the engine's package path.
+func (e Engine) baseEnvironment() ([]string, error) {
 	engineDir, err := filepath.Abs(e.EngineDir)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	home := filepath.Dir(dataDir)
-	env := make([]string, 0, len(passEnv)+6)
+	env := make([]string, 0, len(passEnv)+8)
 	for _, key := range passEnv {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)
 		}
 	}
+	return append(env, "PYTHONPATH="+engineDir, "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8"), nil
+}
+
+// environment returns a one-shot worker's environment and its home folder (the user's base folder).
+func (e Engine) environment(userID string) ([]string, string, error) {
+	musicDir, dataDir, err := e.UserDirs(userID)
+	if err != nil {
+		return nil, "", err
+	}
+	env, err := e.baseEnvironment()
+	if err != nil {
+		return nil, "", err
+	}
+	home := filepath.Dir(dataDir)
 	return append(env,
-		"PYTHONPATH="+engineDir,
-		"PYTHONUNBUFFERED=1",
-		"PYTHONIOENCODING=utf-8",
 		"HOME="+home, // yt-dlp keeps its cache under HOME
 		"MUSYRIC_DATA_DIR="+dataDir,
 		"MUSYRIC_MUSIC_DIR="+musicDir,

@@ -7,13 +7,16 @@ that user's folders, writes one JSON line to stdin and reads JSON lines from std
   Events:   {"event": "track", "data": {...}}            (download only, one per stage of a track)
   Final:    {"result": ...}  or  {"error": "message"}     (always the last line; exit code 0 or 1)
 
-With --serve the worker stays up for quick requests (everything except downloads), one per line:
+With --serve one long-lived worker serves every user for quick requests (everything except downloads):
 
-  Request:  {"id": 7, "method": "albums", "params": {...}}
+  Request:  {"id": 7, "user": {"data_dir": "/data/<uid>/engine", "music_dir": "/data/<uid>/music"},
+             "method": "albums", "params": {...}}
   Answer:   {"id": 7, "result": ...}  or  {"id": 7, "error": "message"}
 
-It ends when stdin closes. One serving worker belongs to one user (the folders come from its environment), so
-users never share a process. Downloads keep their own process: cancelling one is stopping that process.
+Each request runs in a worker thread inside config.user_folders() for its user, so users never see each
+other's folders; requests of different users run in parallel, one user's requests run in turn. Both folders
+must lie inside MUSYRIC_USERS_ROOT (the server's data folder). It ends when stdin closes. Downloads keep their
+own process: cancelling one is stopping that process.
 
 Paths in requests and results are relative to the user's music folder (forward slashes), so the server never
 handles absolute paths and a client cannot name a file outside its own folder. Cancelling a download is
@@ -21,7 +24,10 @@ stopping the process: partial files stay in .musyric-partial and the next run re
 """
 import json
 import logging
+import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional
 
@@ -163,12 +169,74 @@ def run(line: str) -> int:
     return 0 if "result" in answer else 1
 
 
-def serve() -> None:
-    """Answers request lines until stdin closes (the server closes it when the user has been idle)."""
-    for raw in sys.stdin:
-        line = raw.strip()
-        if line:
-            sidecar._emit(_answer(line, allow_download=False))
+class _UserLocks:
+    """One lock per user: a user's requests run in turn (they share a database and a settings file)."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: Dict[Path, threading.Lock] = {}
+
+    def of(self, data_dir: Path) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(data_dir, threading.Lock())
+
+
+def _users_root() -> Path:
+    raw = os.getenv("MUSYRIC_USERS_ROOT", "").strip()
+    if not raw or not Path(raw).is_absolute():
+        raise RuntimeError("MUSYRIC_USERS_ROOT must be an absolute path")
+    return Path(raw).resolve()
+
+
+def _folders_of(request: Dict[str, Any], users_root: Path) -> config.UserFolders:
+    """The request's user folders: absolute, siblings, named engine/music, inside the users root."""
+    user = request.get("user")
+    if not isinstance(user, dict):
+        raise ValueError("user folders are required")
+    data_raw, music_raw = user.get("data_dir"), user.get("music_dir")
+    if not isinstance(data_raw, str) or not isinstance(music_raw, str):
+        raise ValueError("user folders are required")
+    data, music = Path(data_raw), Path(music_raw)
+    if not data.is_absolute() or not music.is_absolute() or ".." in data.parts or ".." in music.parts:
+        raise ValueError("user folders must be absolute")
+    base = data.parent.resolve()
+    if base.parent != users_root or music.parent.resolve() != base or data.name != "engine" or music.name != "music":
+        raise ValueError("user folders are outside the server's data folder")
+    return config.UserFolders(data_dir=base / "engine", music_dir=base / "music")
+
+
+def _serve_one(line: str, users_root: Path, locks: _UserLocks) -> None:
+    request_id: Any = None
+    try:
+        request = json.loads(line)
+        if not isinstance(request, dict):
+            raise ValueError("request must be an object")
+        request_id = request.get("id")
+        folders = _folders_of(request, users_root)
+    except Exception as err:
+        log.warning("request refused: %s", err)
+        answer: Dict[str, Any] = {"error": " ".join(str(err).split())[:300] or type(err).__name__}
+        if request_id is not None:
+            answer["id"] = request_id
+        sidecar._emit(answer)
+        return
+    with locks.of(folders.data_dir), config.user_folders(folders.data_dir, folders.music_dir):
+        try:
+            db.init_db()
+        except Exception as err:  # reported with the request's id below
+            log.warning("database not ready: %s", err)
+        sidecar._emit(_answer(line, allow_download=False))
+
+
+def serve(threads: int = 8) -> None:
+    """Shared mode: answers request lines for every user until stdin closes."""
+    users_root = _users_root()
+    locks = _UserLocks()
+    with ThreadPoolExecutor(max_workers=threads, thread_name_prefix="musyric") as pool:
+        for raw in sys.stdin:
+            line = raw.strip()
+            if line:
+                pool.submit(_serve_one, line, users_root, locks)
 
 
 def main() -> None:
@@ -176,10 +244,10 @@ def main() -> None:
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    db.init_db()
     if "--serve" in sys.argv[1:]:
-        serve()
+        serve(int(os.getenv("MUSYRIC_SERVE_THREADS", "8") or 8))
         return
+    db.init_db()
     sys.exit(run(sys.stdin.readline().strip()))
 
 

@@ -84,8 +84,8 @@ type Config struct {
 	MusicEngineDir         string
 	MusicWorkerConcurrency int
 	MusicJobsEnabled       bool
-	// MusicLiveEngines caps the long-lived per-user engine processes for quick requests (0 = one process per request).
-	MusicLiveEngines int
+	// MusicEngineThreads sizes the one shared engine process for quick requests (0 = a new process per request).
+	MusicEngineThreads int
 }
 
 var (
@@ -391,11 +391,11 @@ func Load() (Config, error) {
 	if c.MusicJobsEnabled, err = boolean("MUSIC_JOBS_ENABLED", true); err != nil {
 		return c, fmt.Errorf("MUSIC_JOBS_ENABLED: %w", err)
 	}
-	if c.MusicLiveEngines, err = integer("MUSIC_LIVE_ENGINES", 8); err != nil {
+	if c.MusicEngineThreads, err = integer("MUSIC_ENGINE_THREADS", 8); err != nil {
 		return c, err
 	}
-	if c.MusicLiveEngines < 0 || c.MusicLiveEngines > 32 {
-		return c, errors.New("MUSIC_LIVE_ENGINES must be between 0 and 32")
+	if c.MusicEngineThreads < 0 || c.MusicEngineThreads > 32 {
+		return c, errors.New("MUSIC_ENGINE_THREADS must be between 0 and 32")
 	}
 	return c, nil
 }
