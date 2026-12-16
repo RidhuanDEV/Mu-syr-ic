@@ -135,7 +135,5 @@ pub fn open_release_url(app: AppHandle, url: String) -> Result<(), String> {
     if !url.starts_with(ALLOWED_RELEASE_URL_PREFIX) {
         return Err("unsupported release url".into());
     }
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| e.to_string())
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
