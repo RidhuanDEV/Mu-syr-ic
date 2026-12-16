@@ -41,8 +41,22 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
   const [checked, setChecked] = useState<ReadonlySet<TrackKey>>(new Set());
   const searchReqRef = useRef(0);
   const tracksReqRef = useRef(0);
+  const savedSelectionRef = useRef<Map<number, ReadonlySet<TrackKey>>>(new Map());
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
+  const isAlbumActive = (collectionId: number): boolean =>
+    jobsRef.current.some((j) => j.collection_id === collectionId && (j.state === "running" || j.state === "queued"));
   const notify = useToast();
   const preview = useTrackPreview();
+
+  useEffect(() => {
+    const activeIds = new Set(
+      jobs.filter((j) => j.state === "running" || j.state === "queued").map((j) => j.collection_id),
+    );
+    for (const id of savedSelectionRef.current.keys()) {
+      if (!activeIds.has(id)) savedSelectionRef.current.delete(id);
+    }
+  }, [jobs]);
 
   useEffect(() => {
     if (!active) preview.stop();
@@ -55,10 +69,17 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
       const data = await request("tracks", { album }, isNullableListOf(isTrack));
       if (seq !== tracksReqRef.current) return;
       setTracks({ state: "ok", data });
-      // Pre-select what is missing: not on disk, and not already saved in another album.
+      // Pre-select what is missing; keep saved selection only while a download for this album is active.
       if (preselect) {
-        setChecked(new Set((data ?? []).filter((x) => !x.downloaded && x.also_in.length === 0)
-          .map((x) => trackKey(x.disc_number, x.track_number))));
+        const list = data ?? [];
+        const validKeys = new Set(list.map((x) => trackKey(x.disc_number, x.track_number)));
+        const saved = isAlbumActive(album.collection_id) ? savedSelectionRef.current.get(album.collection_id) : undefined;
+        if (saved) {
+          setChecked(new Set([...saved].filter((k) => validKeys.has(k))));
+        } else {
+          setChecked(new Set(list.filter((x) => !x.downloaded && x.also_in.length === 0)
+            .map((x) => trackKey(x.disc_number, x.track_number))));
+        }
       }
     } catch (err) {
       if (seq !== tracksReqRef.current) return;
@@ -97,8 +118,10 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
   }
 
   function openAlbum(album: Album) {
+    if (selected?.collection_id === album.collection_id && tracks.state !== "error") return;
     preview.stop();
     setSelected(album);
+    setChecked(isAlbumActive(album.collection_id) ? (savedSelectionRef.current.get(album.collection_id) ?? new Set()) : new Set());
     void loadTracks(album, true);
   }
 
@@ -129,8 +152,15 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
       const next = new Set(prev);
       if (on) next.add(key);
       else next.delete(key);
+      if (selected && isAlbumActive(selected.collection_id)) savedSelectionRef.current.set(selected.collection_id, next);
       return next;
     });
+  }
+
+  function toggleAll(on: boolean) {
+    const next = on ? new Set(trackList.map((x) => trackKey(x.disc_number, x.track_number))) : new Set<TrackKey>();
+    setChecked(next);
+    if (selected && isAlbumActive(selected.collection_id)) savedSelectionRef.current.set(selected.collection_id, next);
   }
 
   return (
@@ -203,7 +233,7 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
               <>
                 <div className="tracks-toolbar">
                   <Checkbox checked={n === trackList.length} indeterminate={n > 0 && n < trackList.length}
-                    onChange={(on) => setChecked(on ? new Set(trackList.map((x) => trackKey(x.disc_number, x.track_number))) : new Set())}>
+                    onChange={toggleAll}>
                     {t("search.selectAll")}
                   </Checkbox>
                 </div>
@@ -236,7 +266,10 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
               )}
               <span className="muted num">{t("search.selectedSize", { n, mb: selectedMb.toFixed(0) })}</span>
               <Button variant="primary" disabled={!engineReady || n === 0}
-                onClick={() => enqueueOrNotify(selectedTracks.map((x) => [x.disc_number, x.track_number]))}>
+                onClick={() => {
+                  if (selected) savedSelectionRef.current.set(selected.collection_id, checked);
+                  enqueueOrNotify(selectedTracks.map((x) => [x.disc_number, x.track_number]));
+                }}>
                 {n === 0 ? t("search.downloadNone") : n === 1 ? t("search.downloadOne") : t("search.downloadMany", { n })}
               </Button>
             </footer>

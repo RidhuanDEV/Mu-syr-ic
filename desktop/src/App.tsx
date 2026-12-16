@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Button } from "./components/ui/Button";
 import { Icon, type IconName } from "./components/ui/Icon";
 import { ToastProvider, useToast } from "./components/ui/Toast";
@@ -7,6 +8,9 @@ import { GuideView } from "./features/guide/GuideView";
 import { LibraryView } from "./features/library/LibraryView";
 import { Walkthrough, walkthroughSeen } from "./features/onboarding/Walkthrough";
 import { NowPlayingView } from "./features/player/NowPlayingView";
+import {
+  MINI_COMPACT_WIDTH, MINI_HEIGHT, MiniPlayerView, readMiniOpacity,
+} from "./features/player/MiniPlayerView";
 import { PlayerBar } from "./features/player/PlayerBar";
 import { PlayerProvider } from "./features/player/PlayerProvider";
 import { QueueTray } from "./features/player/QueueTray";
@@ -85,6 +89,7 @@ function Shell() {
   const [lastSummary, setLastSummary] = useState<DownloadSummary | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [libraryRefresh, setLibraryRefresh] = useState(0);
+  const [miniMode, setMiniMode] = useState(false);
   const [trayExpanded, setTrayExpandedState] = useState(initialTrayExpanded);
   const setTrayExpanded = (expanded: boolean) => {
     setTrayExpandedState(expanded);
@@ -161,6 +166,45 @@ function Shell() {
 
   const toggleNowPlaying = () => setView((v) => (v === "nowplaying" ? lastTab : "nowplaying"));
 
+  const enterMiniMode = useCallback(() => {
+    void invoke("mini_enter", {
+      width: MINI_COMPACT_WIDTH,
+      height: MINI_HEIGHT,
+      opacity: readMiniOpacity(),
+    })
+      .then(() => setMiniMode(true))
+      .catch(() => undefined);
+  }, []);
+
+  const exitMiniMode = useCallback(() => {
+    void invoke("mini_exit")
+      .then(() => setMiniMode(false))
+      .catch(() => setMiniMode(false));
+  }, []);
+
+  const closeApp = useCallback(() => {
+    void invoke("app_close").catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target;
+      const typing = target instanceof HTMLElement &&
+        (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+      if (typing) return;
+      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        if (miniMode) exitMiniMode();
+        else enterMiniMode();
+      } else if (miniMode && e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        exitMiniMode();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [miniMode, enterMiniMode, exitMiniMode]);
+
   const activeJobs = jobs.filter((j) => j.state === "queued" || j.state === "running").length;
   const ready = engine === "ready";
   const replayTour = useCallback(() => {
@@ -173,50 +217,53 @@ function Shell() {
   }, [openTab]);
 
   return (
-    <div className="app" data-view={view}>
-      <header className="topbar">
-        <h1 className="brand">Mu(syr)ic</h1>
-        <nav className="tabs" aria-label={t("nav.sections")}>
-          {TABS.map((tab) => (
-            <Button key={tab.id} variant="ghost" aria-current={view === tab.id ? "page" : undefined}
-              data-tour={tab.id === "library" ? "library-tab" : undefined}
-              disabled={!ready && tab.id !== "guide" && tab.id !== "settings"} onClick={() => openTab(tab.id)}>
-              <Icon name={tab.icon} size={18} />
-              <span className="tabs__label">{t(tab.label)}</span>
-              {tab.id === "downloads" && activeJobs > 0 && (
-                <span className="tab-count num" aria-label={t("nav.activeCount", { n: activeJobs })}>{activeJobs}</span>
-              )}
-            </Button>
-          ))}
-        </nav>
-        <p className={`engine engine--${engine}`} role="status">{t(ENGINE_TEXT[engine])}</p>
-      </header>
+    <>
+      <div className="app" data-view={view} hidden={miniMode}>
+        <header className="topbar">
+          <h1 className="brand">Mu(syr)ic</h1>
+          <nav className="tabs" aria-label={t("nav.sections")}>
+            {TABS.map((tab) => (
+              <Button key={tab.id} variant="ghost" aria-current={view === tab.id ? "page" : undefined}
+                data-tour={tab.id === "library" ? "library-tab" : undefined}
+                disabled={!ready && tab.id !== "guide" && tab.id !== "settings"} onClick={() => openTab(tab.id)}>
+                <Icon name={tab.icon} size={18} />
+                <span className="tabs__label">{t(tab.label)}</span>
+                {tab.id === "downloads" && activeJobs > 0 && (
+                  <span className="tab-count num" aria-label={t("nav.activeCount", { n: activeJobs })}>{activeJobs}</span>
+                )}
+              </Button>
+            ))}
+          </nav>
+          <p className={`engine engine--${engine}`} role="status">{t(ENGINE_TEXT[engine])}</p>
+        </header>
 
-      <div className="content">
-        <div className="content__main">
-          {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
-          <div className="content__view" hidden={view !== "search"}>
-            <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} />
-          </div>
-          {libraryVisited && (
-            <div className="content__view" hidden={view !== "library"}>
-              <LibraryView refreshKey={libraryRefresh} onPlayed={() => setView("nowplaying")} />
+        <div className="content">
+          <div className="content__main">
+            {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
+            <div className="content__view" hidden={view !== "search"}>
+              <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} />
             </div>
-          )}
-          {view === "downloads" && <DownloadsView jobs={jobs} />}
-          {view === "settings" && <SettingsView settings={settings} downloadsActive={activeJobs > 0} onReplayTour={replayTour} />}
-          {view === "guide" && <GuideView onReplayTour={replayTour} />}
-          {view === "nowplaying" && <NowPlayingView onBack={() => setView(lastTab)} />}
+            {libraryVisited && (
+              <div className="content__view" hidden={view !== "library"}>
+                <LibraryView refreshKey={libraryRefresh} onPlayed={() => setView("nowplaying")} />
+              </div>
+            )}
+            {view === "downloads" && <DownloadsView jobs={jobs} />}
+            {view === "settings" && <SettingsView settings={settings} downloadsActive={activeJobs > 0} onReplayTour={replayTour} />}
+            {view === "guide" && <GuideView onReplayTour={replayTour} />}
+            {view === "nowplaying" && <NowPlayingView onBack={() => setView(lastTab)} />}
+          </div>
         </div>
-      </div>
 
-      <div className="dock">
-        <QueueTray expanded={trayExpanded} onExpandedChange={setTrayExpanded} />
-        <PlayerBar nowPlayingOpen={view === "nowplaying"} queueExpanded={trayExpanded}
-          onNowPlaying={toggleNowPlaying} onQueue={() => setTrayExpanded(!trayExpanded)} />
-      </div>
+        <div className="dock">
+          <QueueTray expanded={trayExpanded} onExpandedChange={setTrayExpanded} />
+          <PlayerBar nowPlayingOpen={view === "nowplaying"} queueExpanded={trayExpanded}
+            onNowPlaying={toggleNowPlaying} onQueue={() => setTrayExpanded(!trayExpanded)} onMiniMode={enterMiniMode} />
+        </div>
 
-      {touring && <Walkthrough engineReady={ready} onDone={() => setTouring(false)} onStepChange={onTourStep} />}
-    </div>
+        {touring && <Walkthrough engineReady={ready} onDone={() => setTouring(false)} onStepChange={onTourStep} />}
+      </div>
+      {miniMode && <MiniPlayerView onExpand={exitMiniMode} onClose={closeApp} />}
+    </>
   );
 }

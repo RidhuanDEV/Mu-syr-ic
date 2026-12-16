@@ -34,9 +34,10 @@ type Props = {
   queueExpanded: boolean;
   onNowPlaying: () => void;
   onQueue: () => void;
+  onMiniMode: () => void;
 };
 
-export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue }: Props) {
+export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue, onMiniMode }: Props) {
   const { t } = useI18n();
   const notify = useToast();
   const p = usePlayer();
@@ -129,6 +130,7 @@ export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue
       <div className="player__side">
         <IconButton icon="lyrics" label={t("player.nowPlaying")} pressed={nowPlayingOpen} disabled={!current} onClick={onNowPlaying} />
         <IconButton icon="queue" label={t("player.queue", { n: waiting })} pressed={queueExpanded} onClick={onQueue} />
+        <IconButton icon="miniPlayer" label={t("player.miniMode")} onClick={onMiniMode} />
         <IconButton icon={p.muted || p.volume === 0 ? "muted" : "volume"} label={t(p.muted ? "player.unmute" : "player.mute")}
           pressed={p.muted} onClick={p.toggleMute} />
         <div className="player__volume">
