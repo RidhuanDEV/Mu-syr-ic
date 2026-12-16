@@ -1,6 +1,9 @@
 # Mobile plan: Musyric server + Android/iPhone app
 
-Status: **plan, nothing built yet**. Replaces the earlier v0.1.0 note ("desktop only, remote control first").
+Status: **implemented** (server, server-mode app, CI/CD). Install steps: `desktop/INSTALL-MOBILE.md`; server
+setup: `deploy/README.md`. Differences from the first draft below: the library is not copied into PostgreSQL
+(each user's engine keeps its own history next to their files, and Go only serves files and runs jobs); the job
+runner runs inside the API process; accounts are created by the admin, so there is no `invites` table.
 
 ## 1. Decision
 

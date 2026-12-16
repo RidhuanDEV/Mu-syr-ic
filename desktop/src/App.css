@@ -611,3 +611,10 @@ kbd {
   .np-lyrics__line .ui-button { font-size: 20px; }
   .detail__head { flex-direction: column; align-items: flex-start; gap: 12px; }
 }
+
+/* Server-mode sign-in: one centred column on the app surface, same field and button primitives. */
+.login { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
+.login__form { width: min(400px, 100%); display: flex; flex-direction: column; gap: 16px; }
+.login__form h1 { margin: 0; font-size: 28px; }
+.login__form .ui-button { min-height: 44px; }
+.login__hint { font-size: 13px; }

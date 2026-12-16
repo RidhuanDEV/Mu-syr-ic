@@ -53,6 +53,7 @@ type DownloadJob struct {
 	Status          string          `json:"status" enum:"PENDING,PROCESSING,DONE,FAILED,CANCELLED"`
 	CancelRequested bool            `json:"cancel_requested"`
 	Attempts        int32           `json:"attempts"`
+	Total           int             `json:"total" doc:"Number of tracks in the job"`
 	Progress        json.RawMessage `json:"progress"`
 	Summary         json.RawMessage `json:"summary,omitempty"`
 	Error           *string         `json:"error,omitempty"`
@@ -63,6 +64,10 @@ type DownloadJob struct {
 func publicJob(j musyricdb.DownloadJob) DownloadJob {
 	out := DownloadJob{ID: j.ID, CollectionID: j.CollectionID, Artist: j.Artist, Album: j.Album, Status: j.Status,
 		CancelRequested: j.CancelRequested, Attempts: j.Attempts, Progress: j.Progress}
+	var request music.DownloadRequest
+	if json.Unmarshal(j.Request, &request) == nil {
+		out.Total = len(request.Keys)
+	}
 	if len(out.Progress) == 0 {
 		out.Progress = json.RawMessage("[]")
 	}

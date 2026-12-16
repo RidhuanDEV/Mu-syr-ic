@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button } from "../../components/ui/Button";
@@ -6,7 +6,8 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n, type Lang, type MessageKey } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
-import { request } from "../../lib/sidecar";
+import { request, SERVER_MODE } from "../../lib/engine";
+import { logout, sessionStatus, syncLibrary, type Session } from "../../lib/remote";
 import { isSettings, type Settings } from "../../lib/types";
 
 const QUALITY_HINT: Record<string, MessageKey> = { "128": "set.q128", "192": "set.q192", "256": "set.q256" };
@@ -51,7 +52,9 @@ export function SettingsView({ settings, downloadsActive, onReplayTour }: Props)
           <p className="muted">{t("set.languageHelp")}</p>
         </section>
 
-        {!settings ? (
+        {SERVER_MODE ? (
+          <AccountSection />
+        ) : !settings ? (
           <p className="muted">{t("set.loading")}</p>
         ) : (
           <>
@@ -89,5 +92,45 @@ export function SettingsView({ settings, downloadsActive, onReplayTour }: Props)
       </div>
       {error && <p className="error settings-stack__error" role="alert">{error}</p>}
     </main>
+  );
+}
+
+// Server mode: who is signed in, a manual library sync, and sign-out (the folder and quality live on the server).
+function AccountSection() {
+  const { t, engine } = useI18n();
+  const notify = useToast();
+  const [session, setSession] = useState<Session | null>(null);
+  const [busy, setBusy] = useState<"sync" | "signout" | null>(null);
+
+  useEffect(() => {
+    sessionStatus().then(setSession).catch(() => setSession(null));
+  }, []);
+
+  async function run(kind: "sync" | "signout") {
+    setBusy(kind);
+    try {
+      if (kind === "sync") {
+        await syncLibrary();
+        notify({ message: t("set.synced"), tone: "success", key: "sync" });
+      } else {
+        await logout();
+        window.location.reload(); // back to the sign-in screen with a clean state
+      }
+    } catch (err) {
+      notify({ message: engine(errorText(err)), tone: "error", key: kind });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="settings__group" aria-labelledby="set-account">
+      <h3 id="set-account">{t("set.account")}</h3>
+      {session && <p className="muted">{t("set.accountHelp", { server: session.server ?? "", email: session.email ?? "" })}</p>}
+      <div className="settings__row">
+        <Button onClick={() => void run("sync")} busy={busy === "sync"} disabled={busy !== null}>{t("set.syncNow")}</Button>
+        <Button variant="ghost" onClick={() => void run("signout")} busy={busy === "signout"} disabled={busy !== null}>{t("set.signOut")}</Button>
+      </div>
+    </section>
   );
 }

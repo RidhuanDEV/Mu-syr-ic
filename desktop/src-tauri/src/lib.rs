@@ -1,117 +1,48 @@
-//! Tauri shell that owns the Python sidecar (`musyric-sidecar`).
-//!
-//! The webview never gets shell permissions. It calls `sidecar_send` with one JSON request line,
-//! and receives every line the sidecar prints as a `sidecar://line` event. The sidecar is spawned
-//! once at startup and killed when the app exits (`kill_on_drop`).
+//! Musyric app shell. Two modes, chosen at build time:
+//! - sidecar mode (Windows desktop, default): owns the bundled Python engine (`sidecar.rs`).
+//! - server mode (Android, iOS, or desktop with `--features server-mode`): a client of a Musyric server
+//!   (`remote.rs`); songs are downloaded into the app's own folder and played offline.
 
-use std::sync::Mutex;
-
-use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_shell::process::{CommandChild, CommandEvent};
-use tauri_plugin_shell::ShellExt;
-
-const MAX_REQUEST_BYTES: usize = 64 * 1024;
-
-#[derive(Default)]
-struct Sidecar(Mutex<Option<CommandChild>>);
-
-#[tauri::command]
-fn sidecar_send(line: String, sidecar: State<'_, Sidecar>) -> Result<(), String> {
-    if line.len() > MAX_REQUEST_BYTES {
-        return Err("request too large".into());
-    }
-    if line.contains('\n') || line.contains('\r') {
-        return Err("request must be a single line".into());
-    }
-    let mut guard = sidecar.0.lock().map_err(|_| "sidecar lock poisoned".to_string())?;
-    let child = guard.as_mut().ok_or_else(|| "the download engine is not running".to_string())?;
-    child
-        .write(format!("{line}\n").as_bytes())
-        .map_err(|err| format!("could not reach the download engine: {err}"))
-}
-
-/// The player reads audio and covers through the asset protocol, whose scope starts empty
-/// (tauri.conf.json). Only the sidecar's own `settings` event widens it, to the music folder the
-/// sidecar validated. The webview cannot forge sidecar output, so it cannot widen the scope itself.
-fn allow_music_dir_for_playback(app: &AppHandle, line: &str) {
-    if !line.contains("\"settings\"") {
-        return;
-    }
-    let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else { return };
-    if message.get("event").and_then(|v| v.as_str()) != Some("settings") {
-        return;
-    }
-    let Some(dir) = message.pointer("/data/music_dir").and_then(|v| v.as_str()) else { return };
-    let path = std::path::Path::new(dir);
-    if path.is_absolute() && path.is_dir() {
-        if let Err(err) = app.asset_protocol_scope().allow_directory(path, true) {
-            eprintln!("could not allow the music folder for playback: {err}");
-        }
-    }
-}
-
-fn spawn_sidecar(app: &AppHandle) -> Result<(), String> {
-    let mut command = app
-        .shell()
-        .sidecar("musyric-sidecar")
-        .map_err(|err| err.to_string())?
-        .kill_on_drop(true);
-    // Tauri places external binaries (the sidecar and the bundled LGPL ffmpeg.exe) next to the app
-    // executable. Point yt-dlp at that folder so it does not depend on an ffmpeg on the user's PATH.
-    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.to_path_buf())) {
-        if dir.join("ffmpeg.exe").is_file() || dir.join("ffmpeg").is_file() {
-            command = command.env("MUSYRIC_FFMPEG_DIR", dir);
-        }
-    }
-    let (mut events, child) = command
-        .spawn()
-        .map_err(|err| err.to_string())?;
-
-    *app.state::<Sidecar>().0.lock().map_err(|_| "sidecar lock poisoned".to_string())? = Some(child);
-
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = events.recv().await {
-            match event {
-                // Default (non-raw) mode delivers one line per event.
-                CommandEvent::Stdout(bytes) => {
-                    let line = String::from_utf8_lossy(&bytes).trim().to_string();
-                    if !line.is_empty() {
-                        allow_music_dir_for_playback(&handle, &line);
-                        let _ = handle.emit("sidecar://line", line);
-                    }
-                }
-                CommandEvent::Stderr(bytes) => {
-                    eprintln!("[sidecar] {}", String::from_utf8_lossy(&bytes).trim_end());
-                }
-                CommandEvent::Terminated(payload) => {
-                    if let Ok(mut guard) = handle.state::<Sidecar>().0.lock() {
-                        *guard = None;
-                    }
-                    let _ = handle.emit("sidecar://terminated", payload.code);
-                }
-                _ => {}
-            }
-        }
-    });
-    Ok(())
-}
+#[cfg(any(mobile, feature = "server-mode"))]
+mod remote;
+#[cfg(all(desktop, not(feature = "server-mode")))]
+mod sidecar;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init());
+
+    #[cfg(all(desktop, not(feature = "server-mode")))]
+    let builder = builder
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_dialog::init())
-        .manage(Sidecar::default())
+        .manage(sidecar::Sidecar::default())
         .setup(|app| {
-            if let Err(err) = spawn_sidecar(app.handle()) {
-                eprintln!("failed to start the download engine: {err}");
-                let _ = app.handle().emit("sidecar://terminated", Option::<i32>::None);
-            }
+            sidecar::setup(app.handle());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![sidecar_send])
+        .invoke_handler(tauri::generate_handler![sidecar::sidecar_send]);
+
+    #[cfg(any(mobile, feature = "server-mode"))]
+    let builder = builder
+        .setup(|app| {
+            use tauri::Manager;
+            let remote = remote::Remote::new(app.handle())?;
+            app.manage(remote);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            remote::remote_status,
+            remote::remote_login,
+            remote::remote_logout,
+            remote::remote_api,
+            remote::remote_sync,
+            remote::remote_read_lyrics,
+            remote::remote_local_files
+        ]);
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

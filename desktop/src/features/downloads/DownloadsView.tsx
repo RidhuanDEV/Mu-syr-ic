@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { useI18n, type MessageKey } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
-import { request } from "../../lib/sidecar";
+import { request } from "../../lib/engine";
 import { isObject, type JobState, type QueueJob } from "../../lib/types";
 
 const STATE_KEY: Record<JobState, MessageKey> = {

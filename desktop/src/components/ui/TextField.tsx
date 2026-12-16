@@ -3,7 +3,7 @@ import { useId, type InputHTMLAttributes } from "react";
 type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "className" | "id" | "type"> & {
   label: string;
   hideLabel?: boolean;
-  type?: "text" | "search";
+  type?: "text" | "search" | "email" | "password" | "url";
 };
 
 export function TextField({ label, hideLabel = false, type = "text", ...rest }: TextFieldProps) {

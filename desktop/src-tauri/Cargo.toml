@@ -22,8 +22,23 @@ tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Server mode HTTP client (rustls with bundled web PKI roots: same behaviour on Android, iOS and desktop).
+# Always on for phones; on desktop only with --features server-mode, so the Windows build stays lean.
+tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls", "http2", "json", "stream"], optional = true }
+futures-util = { version = "0.3", optional = true }
+tokio = { version = "1", features = ["fs", "io-util", "sync"], optional = true }
+# The shell plugin starts the sidecar (desktop sidecar mode only); the dialog plugin picks the music folder.
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls", "http2", "json", "stream"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["fs", "io-util", "sync"] }
+
+[features]
+# Build the desktop app as a server client (no bundled Python engine), e.g. for macOS.
+server-mode = ["dep:tauri-plugin-http", "dep:futures-util", "dep:tokio"]
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

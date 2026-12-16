@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "com.musyric.app",
+  "build": {
+    "beforeDevCommand": "pnpm dev:server",
+    "beforeBuildCommand": "pnpm build:server"
+  },
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "externalBin": null,
+    "resources": null
+  }
+}

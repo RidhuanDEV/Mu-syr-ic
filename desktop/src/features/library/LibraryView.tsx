@@ -10,7 +10,7 @@ import { useToast } from "../../components/ui/Toast";
 import { useI18n } from "../../lib/i18n";
 import { errorText, type Load } from "../../lib/load";
 import { formatTime } from "../../lib/lrc";
-import { request } from "../../lib/sidecar";
+import { request } from "../../lib/engine";
 import { isHistoryEntry, isLibrarySong, isLibraryTrack, listOf, type HistoryEntry, type LibrarySong, type LibraryTrack } from "../../lib/types";
 import { usePlayer } from "../player/PlayerProvider";
 import type { PlayItem } from "../player/queue";

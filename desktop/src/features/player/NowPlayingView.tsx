@@ -6,7 +6,7 @@ import { useToast } from "../../components/ui/Toast";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
 import { activeLineIndex, lrcOffsetSeconds, parseLrc, type LyricLine } from "../../lib/lrc";
-import { request } from "../../lib/sidecar";
+import { request } from "../../lib/engine";
 import { isLyrics, type Lyrics } from "../../lib/types";
 import { usePlayer, usePlayerTime } from "./PlayerProvider";
 

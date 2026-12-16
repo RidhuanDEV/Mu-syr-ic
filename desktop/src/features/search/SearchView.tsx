@@ -5,7 +5,7 @@ import { TextField } from "../../components/ui/TextField";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n, type Translate } from "../../lib/i18n";
 import { errorText, type Load } from "../../lib/load";
-import { request } from "../../lib/sidecar";
+import { request } from "../../lib/engine";
 import {
   isAlbum, isNullableListOf, isObject, isTrack, listOf, trackKey,
   type Album, type DownloadSummary, type QueueJob, type Track, type TrackKey,

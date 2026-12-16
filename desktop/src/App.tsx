@@ -14,7 +14,8 @@ import { progressKey, SearchView } from "./features/search/SearchView";
 import type { TrackProgress } from "./features/search/TrackRow";
 import { SettingsView } from "./features/settings/SettingsView";
 import { I18nProvider, useI18n, type MessageKey, type Translate } from "./lib/i18n";
-import { connect, request } from "./lib/sidecar";
+import { connect, request, SERVER_MODE } from "./lib/engine";
+import { ServerGate } from "./features/account/ServerGate";
 import { isObject, isQueueJob, isSettings, listOf, type DownloadSummary, type QueueJob, type Settings } from "./lib/types";
 import "./App.css";
 
@@ -52,7 +53,7 @@ export default function App() {
     <I18nProvider>
       <Toasts>
         <PlayerProvider>
-          <Shell />
+          {SERVER_MODE ? <ServerGate><Shell /></ServerGate> : <Shell />}
         </PlayerProvider>
       </Toasts>
     </I18nProvider>
