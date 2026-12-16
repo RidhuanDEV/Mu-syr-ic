@@ -3,6 +3,7 @@ import requests
 from dataclasses import dataclass
 from typing import Optional, List
 from pathlib import Path
+from urllib.parse import urlsplit
 
 @dataclass
 class TrackInfo:
@@ -199,19 +200,34 @@ def get_tracks(collection_id: int) -> List[TrackInfo]:
             
     return []
 
+MAX_COVER_BYTES = 10 * 1024 * 1024
+
+
+def is_artwork_url(url: str) -> bool:
+    """iTunes artwork is served over https from *.mzstatic.com. The album (and so this URL) can come from a
+    client of the server, so anything else is refused: the engine must not fetch internal or arbitrary URLs."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and parts.port in (None, 443) and host.endswith(".mzstatic.com")
+
+
 def download_cover_art(url: str, output_path: Path) -> bool:
     """Downloads the cover art to the specified path."""
-    if not url:
+    if not url or not is_artwork_url(url):
         return False
-        
+
     # Write to a side file and rename at the end: a cut-off download must not leave a broken
     # cover.jpg behind, because the caller skips the download whenever cover.jpg exists.
     part_path = output_path.with_name(output_path.name + ".part")
     try:
-        with requests.get(url, stream=True, timeout=(10, 30)) as response:
+        with requests.get(url, stream=True, timeout=(10, 30), allow_redirects=False) as response:
             response.raise_for_status()
+            written = 0
             with open(part_path, 'wb') as f:
                 for chunk in response.iter_content(chunk_size=8192):
+                    written += len(chunk)
+                    if written > MAX_COVER_BYTES:
+                        raise OSError("cover art is too large")
                     f.write(chunk)
         os.replace(part_path, output_path)
         return True

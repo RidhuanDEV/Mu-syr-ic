@@ -142,6 +142,9 @@ class SyncFromDiskTests(TempDirsTestCase):
         self.assertTrue(all(r[0] < 0 for r in rows), "synthetic ids must be negative")
 
 
+ARTWORK_URL = "https://is1-ssl.mzstatic.com/image/thumb/Music/x/600x600bb.jpg"
+
+
 class CoverDownloadTests(TempDirsTestCase):
     def test_failed_download_leaves_no_cover_and_no_part_file(self) -> None:
         out = self.music_dir / "cover.jpg"
@@ -149,8 +152,30 @@ class CoverDownloadTests(TempDirsTestCase):
         response.__enter__.return_value = response
         response.iter_content.side_effect = requests.ConnectionError("cut off")
         with mock.patch.object(itunes_client.requests, "get", return_value=response) as get:
-            self.assertFalse(itunes_client.download_cover_art("https://example.invalid/c.jpg", out))
+            self.assertFalse(itunes_client.download_cover_art(ARTWORK_URL, out))
         self.assertIn("timeout", get.call_args.kwargs)
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.assertFalse(out.exists())
+        self.assertFalse((self.music_dir / "cover.jpg.part").exists())
+
+    def test_only_itunes_artwork_urls_are_fetched(self) -> None:
+        refused = ["http://is1-ssl.mzstatic.com/c.jpg", "https://evil.example/c.jpg", "https://mzstatic.com.evil.example/c.jpg",
+                   "https://localhost/c.jpg", "https://169.254.169.254/latest", "https://is1-ssl.mzstatic.com:8443/c.jpg",
+                   "file:///etc/passwd", ""]
+        with mock.patch.object(itunes_client.requests, "get") as get:
+            for url in refused:
+                with self.subTest(url=url):
+                    self.assertFalse(itunes_client.download_cover_art(url, self.music_dir / "cover.jpg"))
+        get.assert_not_called()
+        self.assertTrue(itunes_client.is_artwork_url(ARTWORK_URL))
+
+    def test_oversized_cover_is_discarded(self) -> None:
+        out = self.music_dir / "cover.jpg"
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.iter_content.return_value = iter([b"x" * 8192] * (itunes_client.MAX_COVER_BYTES // 8192 + 2))
+        with mock.patch.object(itunes_client.requests, "get", return_value=response):
+            self.assertFalse(itunes_client.download_cover_art(ARTWORK_URL, out))
         self.assertFalse(out.exists())
         self.assertFalse((self.music_dir / "cover.jpg.part").exists())
 
