@@ -48,6 +48,14 @@ jobs:
           cache: pnpm
           cache-dependency-path: desktop/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      # Gradle downloads its plugins from Maven Central, which answers 429 when runners fetch too often.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/package.json') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: Linux libraries for the host-side Rust tests (Tauri prerequisites)
         run: |
           # A third-party mirror on the runner (packages.microsoft.com) sometimes answers 403; Ubuntu's own lists are enough.
