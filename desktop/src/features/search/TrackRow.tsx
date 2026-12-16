@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useState, type CSSProperties, type FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
+import { Icon } from "../../components/ui/Icon";
 import { TextField } from "../../components/ui/TextField";
 import { useI18n, type MessageKey } from "../../lib/i18n";
 import type { Track, TrackStage } from "../../lib/types";
+import type { PreviewStatus } from "./useTrackPreview";
 
 export type TrackProgress = { stage: TrackStage; detail: string | null };
 
@@ -40,12 +42,17 @@ type Props = {
   number: string;
   checked: boolean;
   progress: TrackProgress | undefined;
+  previewStatus: PreviewStatus;
+  previewProgress: number;
+  onPreviewToggle: () => void;
   onToggle: (on: boolean) => void;
   onRetry: () => void;
   onLink: (url: string) => Promise<void>;
 };
 
-export function TrackRow({ track, number, checked, progress, onToggle, onRetry, onLink }: Props) {
+export function TrackRow({
+  track, number, checked, progress, previewStatus, previewProgress, onPreviewToggle, onToggle, onRetry, onLink,
+}: Props) {
   const { t, engine } = useI18n();
   const [linkOpen, setLinkOpen] = useState(false);
   const [link, setLink] = useState("");
@@ -53,6 +60,19 @@ export function TrackRow({ track, number, checked, progress, onToggle, onRetry, 
   const stage = progress?.stage;
   const needsHelp = stage === "not_found" || stage === "failed" || (stage === "done" && progress?.detail);
   const errorId = `link-error-${track.disc_number}-${track.track_number}`;
+  const hasPreview = Boolean(track.preview_url);
+  const previewActive = previewStatus === "loading" || previewStatus === "playing";
+  const previewLabel = !hasPreview
+    ? t("track.previewUnavailable")
+    : previewActive
+      ? t("track.previewStop", { title: track.title })
+      : t("track.previewPlay", { title: track.title });
+  const previewTitle = !hasPreview
+    ? t("track.previewUnavailable")
+    : previewStatus === "loading"
+      ? t("track.previewLoading")
+      : previewLabel;
+  const previewStyle = { "--preview-progress": `${Math.round(previewProgress * 100)}%` } as CSSProperties;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -73,6 +93,20 @@ export function TrackRow({ track, number, checked, progress, onToggle, onRetry, 
   return (
     <li className="track track--stack" data-stage={stage}>
       <div className="track__line">
+        <button
+          type="button"
+          className="track__preview"
+          data-state={previewStatus}
+          style={previewStyle}
+          disabled={!hasPreview}
+          aria-label={previewLabel}
+          aria-pressed={previewActive}
+          aria-busy={previewStatus === "loading" || undefined}
+          title={previewTitle}
+          onClick={onPreviewToggle}
+        >
+          <Icon name={previewActive ? "pause" : "play"} size={14} />
+        </button>
         <Checkbox checked={checked} onChange={onToggle}>
           <span className="track__no">{number}</span>
           <span className="track__title">{track.title}</span>
@@ -85,6 +119,7 @@ export function TrackRow({ track, number, checked, progress, onToggle, onRetry, 
           <span className="muted num">{formatDuration(track.duration_ms)}</span>
         </span>
       </div>
+      {previewStatus === "error" && <p className="track__detail" role="alert">{t("track.previewError")}</p>}
       {progress?.detail && <p className={`track__detail ${stage === "done" ? "track__detail--warn" : ""}`}>{engine(progress.detail)}</p>}
       {needsHelp && !linkOpen && (
         <div className="track__fix">

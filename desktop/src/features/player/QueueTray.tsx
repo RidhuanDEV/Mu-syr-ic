@@ -52,7 +52,17 @@ export function QueueTray({ expanded, onExpandedChange }: Props) {
                     <span className="muted">{item.artist} · {item.album}</span>
                   </span>
                 </Button>
-                <IconButton icon="close" label={t("queue.remove", { title: item.title })} onClick={() => removeUpcoming(qi, i)} />
+                <span className="tray__actions">
+                  {expanded && (
+                    <>
+                      <IconButton icon="chevronUp" label={t("queue.moveUp", { title: item.title })} disabled={i === 0}
+                        onClick={() => p.moveUpcoming(i, i - 1)} />
+                      <IconButton icon="chevronDown" label={t("queue.moveDown", { title: item.title })} disabled={i === waiting.length - 1}
+                        onClick={() => p.moveUpcoming(i, i + 1)} />
+                    </>
+                  )}
+                  <IconButton icon="close" label={t("queue.remove", { title: item.title })} onClick={() => removeUpcoming(qi, i)} />
+                </span>
               </li>
             );
           })}

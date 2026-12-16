@@ -1,0 +1,39 @@
+import { useCallback, useState } from "react";
+
+export const LEAD_SECONDS = 0; // 0 s matches standard LRC players (Tauon/AIMP); per-song [offset:] and nudge handle shifts
+export const OFFSET_STEP_MS = 100;
+export const OFFSET_COARSE_MS = 500;
+export const OFFSET_LIMIT_MS = 30000;
+export const OFFSET_STORAGE_KEY = "musyric.lyricOffset.v1";
+
+export function readOffsets(): Record<string, number> {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(OFFSET_STORAGE_KEY) ?? "{}");
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, number] => typeof e[1] === "number"));
+  } catch {
+    return {};
+  }
+}
+
+export function readSongOffsetMs(path: string): number {
+  return readOffsets()[path] ?? 0;
+}
+
+/** The user's timing nudge for one song, in milliseconds (positive = lyrics sooner), remembered per file. */
+export function useLyricOffset(path: string): [number, (ms: number) => void] {
+  const [ms, setMs] = useState(() => readSongOffsetMs(path));
+  const set = useCallback((value: number) => {
+    const next = Math.round(Math.min(Math.max(value, -OFFSET_LIMIT_MS), OFFSET_LIMIT_MS) / OFFSET_STEP_MS) * OFFSET_STEP_MS;
+    setMs(next);
+    try {
+      const all = readOffsets();
+      if (next === 0) delete all[path];
+      else all[path] = next;
+      window.localStorage.setItem(OFFSET_STORAGE_KEY, JSON.stringify(all));
+    } catch {
+      // not remembered; still applied while the song is open
+    }
+  }, [path]);
+  return [ms, set];
+}

@@ -18,6 +18,7 @@ services:
       DOCS_ENABLED: "false"
       UPLOAD_ENABLED: "false"
       REGISTRATION_ENABLED: "false"
+      REGISTRATION_INVITE_CODE: ${REGISTRATION_INVITE_CODE:-}
       MUSIC_WORKER_CONCURRENCY: "2"
     volumes:
       - music_data:/data

@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+  // TAURI_ENV_PLATFORM (android, ios, windows, darwin, linux) is set by the Tauri CLI for the build command.
+  envPrefix: ["VITE_", "TAURI_ENV_"],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

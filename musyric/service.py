@@ -78,12 +78,12 @@ def prepare_album(album: AlbumInfo, tracks: List[TrackInfo]) -> AlbumLayout:
     return AlbumLayout(album, tracks, album_dir, cover_path, max(t.disc_number for t in tracks))
 
 
-def _record(layout: AlbumLayout, track: TrackInfo, file_path: Path) -> None:
+def _record(layout: AlbumLayout, track: TrackInfo, file_path: Path, duration: Optional[float] = None) -> None:
     a = layout.album
     db.record_download(
         collection_id=a.collection_id, artist=a.artist, album=a.album, track_count=a.track_count,
         year=a.year, folder_path=layout.album_dir, track_number=track.track_number, title=track.title,
-        file_path=file_path, disc_number=track.disc_number,
+        file_path=file_path, disc_number=track.disc_number, duration=duration,
     )
 
 
@@ -96,7 +96,8 @@ def download_track(layout: AlbumLayout, track: TrackInfo, on_stage: StageCallbac
     """
     file_path = layout.path_for(track)
     if file_path.exists() and url is None:
-        _record(layout, track, file_path)
+        actual_s = _audio_seconds(file_path)
+        _record(layout, track, file_path, duration=round(actual_s, 1) if actual_s is not None else None)
         on_stage("skipped")
         return "skipped"
 
@@ -152,7 +153,7 @@ def download_track(layout: AlbumLayout, track: TrackInfo, on_stage: StageCallbac
         total_tracks=layout.tracks_on_disc(track.disc_number), total_discs=layout.total_discs,
         plain_lyrics=lyrics.plain_lyrics, synced_lyrics=lyrics.synced_lyrics,
     )
-    _record(layout, track, file_path)
+    _record(layout, track, file_path, duration=round(actual_s, 1) if actual_s is not None else None)
     on_stage("done", warning)
     time.sleep(1)  # be gentle with YouTube between tracks
     return "done"
@@ -224,20 +225,77 @@ def _path_in_music_dir(path: Path, root: Optional[Path] = None) -> bool:
         return False
 
 
+def _track_seconds(mp4_cls: Any, path: Path) -> Optional[float]:
+    if mp4_cls is None:
+        return None
+    try:
+        return round(float(mp4_cls(str(path)).info.length), 1)
+    except Exception:
+        return None
+
+
+def library_snapshot(sync: bool = True) -> Dict[str, Any]:
+    """Albums and all playable tracks inside the active music folder, fetched in one sync + query pass."""
+    if sync:
+        db.sync_from_disk()
+    root = config.get_output_dir().resolve()
+    entries = db.get_all_history(sync=False)
+    rows = db.get_all_tracks()
+
+    mp4_cls = None
+    backfill: List[tuple[float, str]] = []
+    counts_by_cid: Dict[int, int] = {}
+    songs: List[Dict[str, Any]] = []
+
+    for r in rows:
+        path = Path(r["file_path"])
+        if not _path_in_music_dir(path, root):
+            continue
+        cid = r["collection_id"]
+        counts_by_cid[cid] = counts_by_cid.get(cid, 0) + 1
+
+        duration = r.get("duration")
+        if duration is None:
+            if mp4_cls is None:
+                try:
+                    from mutagen.mp4 import MP4
+                    mp4_cls = MP4
+                except ImportError:
+                    mp4_cls = False
+            if mp4_cls:
+                duration = _track_seconds(mp4_cls, path)
+                if duration is not None:
+                    backfill.append((duration, r["file_path"]))
+
+        cover = path.parent / "cover.jpg"
+        songs.append({
+            "collection_id": cid,
+            "artist": r["artist"],
+            "album": r["album"],
+            "year": (str(r["year"])[:4] or None) if r["year"] else None,
+            "duration": duration,
+            "disc": r["disc_number"],
+            "track": r["track_number"],
+            "title": r["title"],
+            "path": str(path),
+            "cover": str(cover) if cover.is_file() else None,
+            "has_lyrics": path.with_suffix(".lrc").is_file(),
+        })
+
+    if backfill:
+        db.update_track_durations(backfill)
+
+    albums = [
+        {**entry, "downloaded_tracks": counts_by_cid[entry["collection_id"]]}
+        for entry in entries
+        if counts_by_cid.get(entry["collection_id"], 0) > 0
+    ]
+    return {"albums": albums, "songs": songs}
+
+
 def library_albums() -> List[Dict[str, Any]]:
     """Downloaded albums that have at least one playable track inside the active music folder."""
-    root = config.get_output_dir().resolve()
-    entries = db.get_all_history()
-    result = []
-    for entry in entries:
-        tracks = [
-            r for r in db.get_album_tracks(entry["collection_id"])
-            if _path_in_music_dir(Path(r["file_path"]), root)
-        ]
-        if not tracks:
-            continue
-        result.append({**entry, "downloaded_tracks": len(tracks)})
-    return result
+    return library_snapshot()["albums"]
 
 
 def library_tracks(collection_id: int) -> List[Dict[str, Any]]:
@@ -258,44 +316,9 @@ def library_tracks(collection_id: int) -> List[Dict[str, Any]]:
     return result
 
 
-def _track_seconds(mp4_cls: Any, path: Path) -> Optional[float]:
-    if mp4_cls is None:
-        return None
-    try:
-        return round(float(mp4_cls(str(path)).info.length), 1)
-    except Exception:
-        return None
-
-
 def library_all_tracks() -> List[Dict[str, Any]]:
     """All playable tracks inside the active music folder across every album."""
-    db.sync_from_disk()
-    root = config.get_output_dir().resolve()
-    rows = db.get_all_tracks()
-    try:
-        from mutagen.mp4 import MP4
-    except ImportError:
-        MP4 = None
-    result = []
-    for r in rows:
-        path = Path(r["file_path"])
-        if not _path_in_music_dir(path, root):
-            continue
-        cover = path.parent / "cover.jpg"
-        result.append({
-            "collection_id": r["collection_id"],
-            "artist": r["artist"],
-            "album": r["album"],
-            "year": (str(r["year"])[:4] or None) if r["year"] else None,
-            "duration": _track_seconds(MP4, path),
-            "disc": r["disc_number"],
-            "track": r["track_number"],
-            "title": r["title"],
-            "path": str(path),
-            "cover": str(cover) if cover.is_file() else None,
-            "has_lyrics": path.with_suffix(".lrc").is_file(),
-        })
-    return result
+    return library_snapshot()["songs"]
 
 
 MAX_LYRICS_BYTES = 512 * 1024

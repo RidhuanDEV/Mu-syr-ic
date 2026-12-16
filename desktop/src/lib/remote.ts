@@ -62,6 +62,17 @@ export async function login(server: string, email: string, password: string): Pr
   return value;
 }
 
+/** Creates an account with the server's invite code, then signs in (Rust keeps the tokens). */
+export async function register(server: string, email: string, password: string, inviteCode: string): Promise<Session> {
+  const value = await call("remote_register", { server, email, password, inviteCode });
+  if (!isSession(value)) throw new Error("Unexpected answer from the app.");
+  musicDir = value.music_dir;
+  return value;
+}
+
+/** The server this build talks to, fixed at build time (VITE_MUSYRIC_SERVER); empty means the user types it. */
+export const DEFAULT_SERVER: string = import.meta.env.VITE_MUSYRIC_SERVER ?? "";
+
 export async function logout(): Promise<void> {
   stopPolling();
   await call("remote_logout", {});
@@ -148,9 +159,9 @@ async function localSongs(): Promise<LibrarySong[]> {
     }));
 }
 
-async function history(): Promise<unknown[]> {
+async function history(songs?: LibrarySong[]): Promise<unknown[]> {
   const albums = new Map<number, { collection_id: number; artist: string; album: string; year: string | null; count: number }>();
-  for (const song of await localSongs()) {
+  for (const song of songs ?? await localSongs()) {
     const entry = albums.get(song.collection_id) ?? { collection_id: song.collection_id, artist: song.artist, album: song.album, year: song.year, count: 0 };
     entry.count += 1;
     albums.set(song.collection_id, entry);
@@ -313,6 +324,10 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       return history();
     case "library_all_tracks":
       return localSongs();
+    case "library_snapshot": {
+      const songs = await localSongs();
+      return { albums: await history(songs), songs };
+    }
     case "library_tracks": {
       const id = params.collection_id;
       return (await localSongs()).filter((s) => s.collection_id === id)

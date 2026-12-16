@@ -2,17 +2,24 @@
 //! - sidecar mode (Windows desktop, default): owns the bundled Python engine (`sidecar.rs`).
 //! - server mode (Android, iOS, or desktop with `--features server-mode`): a client of a Musyric server
 //!   (`remote.rs`); songs are downloaded into the app's own folder and played offline.
+//!
+//! Desktop builds of either mode also get the mini-player window modes (`window.rs`).
 
 #[cfg(any(mobile, feature = "server-mode"))]
 mod remote;
 #[cfg(all(desktop, not(feature = "server-mode")))]
 mod sidecar;
+#[cfg(desktop)]
+mod window;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init());
+
+    #[cfg(desktop)]
+    let builder = builder.manage(window::WindowModeState::default());
 
     #[cfg(all(desktop, not(feature = "server-mode")))]
     let builder = builder
@@ -22,25 +29,55 @@ pub fn run() {
             sidecar::setup(app.handle());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![sidecar::sidecar_send]);
+        .invoke_handler(tauri::generate_handler![
+            sidecar::sidecar_send,
+            window::mini_enter,
+            window::mini_resize,
+            window::mini_set_collapsed,
+            window::mini_set_opacity,
+            window::mini_exit,
+            window::mini_drag,
+            window::app_close
+        ]);
 
     #[cfg(any(mobile, feature = "server-mode"))]
-    let builder = builder
-        .setup(|app| {
-            use tauri::Manager;
-            let remote = remote::Remote::new(app.handle())?;
-            app.manage(remote);
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            remote::remote_status,
-            remote::remote_login,
-            remote::remote_logout,
-            remote::remote_api,
-            remote::remote_sync,
-            remote::remote_read_lyrics,
-            remote::remote_local_files
-        ]);
+    let builder = builder.setup(|app| {
+        use tauri::Manager;
+        let remote = remote::Remote::new(app.handle())?;
+        app.manage(remote);
+        Ok(())
+    });
+
+    #[cfg(all(desktop, feature = "server-mode"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        remote::remote_status,
+        remote::remote_login,
+        remote::remote_register,
+        remote::remote_logout,
+        remote::remote_api,
+        remote::remote_sync,
+        remote::remote_read_lyrics,
+        remote::remote_local_files,
+        window::mini_enter,
+        window::mini_resize,
+        window::mini_set_collapsed,
+        window::mini_set_opacity,
+        window::mini_exit,
+        window::mini_drag,
+        window::app_close
+    ]);
+
+    #[cfg(mobile)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        remote::remote_status,
+        remote::remote_login,
+        remote::remote_register,
+        remote::remote_logout,
+        remote::remote_api,
+        remote::remote_sync,
+        remote::remote_read_lyrics,
+        remote::remote_local_files
+    ]);
 
     builder
         .run(tauri::generate_context!())

@@ -116,3 +116,12 @@ pub fn setup(app: &AppHandle) {
         let _ = app.emit("sidecar://terminated", Option::<i32>::None);
     }
 }
+
+/// Stops the engine now (used by the custom close button, before the window goes away).
+pub fn stop(app: &AppHandle) {
+    if let Ok(mut guard) = app.state::<Sidecar>().0.lock() {
+        if let Some(child) = guard.take() {
+            let _ = child.kill();
+        }
+    }
+}

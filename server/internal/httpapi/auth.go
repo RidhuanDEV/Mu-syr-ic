@@ -2,16 +2,17 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/fault"
 )
 
 func (s *Server) mountAuth() {
 	register[RegisterInput, AuthUser](s, "auth.register", func(ctx context.Context, input *RegisterInput, _ *Actor) (Success[AuthUser], error) {
-		if !s.Config.RegistrationEnabled {
-			return Success[AuthUser]{}, fault.New(fault.Forbidden, "Sign-up is closed. Ask the admin for an account.")
-		}
 		b := input.Body
+		if err := s.registrationAllowed(b.InviteCode); err != nil {
+			return Success[AuthUser]{}, err
+		}
 		user, err := s.Auth.Register(
 			ctx,
 			Credentials{Email: b.Email, Password: b.Password},
@@ -62,4 +63,20 @@ func (s *Server) mountAuth() {
 		return ok(publicAuthUser(user)), err
 	})
 
+}
+
+// registrationAllowed: open sign-up, or the configured invite code (compared in constant time). The auth
+// rate limit on this route bounds guessing.
+func (s *Server) registrationAllowed(code string) error {
+	if s.Config.RegistrationEnabled {
+		return nil
+	}
+	want := s.Config.RegistrationInviteCode
+	if want == "" {
+		return fault.New(fault.Forbidden, "Sign-up is closed. Ask the admin for an account.")
+	}
+	if subtle.ConstantTimeCompare([]byte(code), []byte(want)) != 1 {
+		return fault.New(fault.Forbidden, "That invite code is not valid.")
+	}
+	return nil
 }

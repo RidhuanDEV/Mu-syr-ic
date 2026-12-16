@@ -11,7 +11,7 @@ import { useI18n } from "../../lib/i18n";
 import { errorText, type Load } from "../../lib/load";
 import { formatTime } from "../../lib/lrc";
 import { request } from "../../lib/engine";
-import { isHistoryEntry, isLibrarySong, isLibraryTrack, listOf, type HistoryEntry, type LibrarySong, type LibraryTrack } from "../../lib/types";
+import { isLibrarySnapshot, isLibraryTrack, listOf, type HistoryEntry, type LibrarySong, type LibraryTrack } from "../../lib/types";
 import { usePlayer } from "../player/PlayerProvider";
 import type { PlayItem } from "../player/queue";
 import { useQueueActions } from "../player/useQueueActions";
@@ -40,7 +40,7 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
   const { t, engine } = useI18n();
   const player = usePlayer();
   const notify = useToast();
-  const { addToQueue } = useQueueActions();
+  const { addToQueue, playNext } = useQueueActions();
   const [tracks, setTracks] = useState<Load<LibraryTrack[]>>({ state: "loading" });
   const showFolder = (folder: string) =>
     void revealItemInDir(folder).catch(() => notify({ message: t("toast.folderFailed"), tone: "error", key: "folder" }));
@@ -77,6 +77,9 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
             <Button variant="primary" disabled={list.length === 0} onClick={() => play(0)}>
               <Icon name="play" size={18} /> {t("lib.playAlbum")}
             </Button>
+            <Button disabled={list.length === 0} onClick={() => playNext(toItems(album, list))}>
+              <Icon name="playNext" size={18} /> {t("lib.playNext")}
+            </Button>
             <Button disabled={list.length === 0} onClick={() => addToQueue(toItems(album, list))}>
               <Icon name="plus" size={18} /> {t("lib.addQueue")}
             </Button>
@@ -106,6 +109,7 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
                   <span className="lib-track__title">{x.title}</span>
                   {x.has_lyrics && <span className="muted lib-track__tag">{t("lib.lyrics")}</span>}
                 </Button>
+                <IconButton icon="playNext" label={t("lib.playNextTrack", { title: x.title })} onClick={() => playNext(toItems(album, [x]))} />
                 <IconButton icon="plus" label={t("lib.addTrack", { title: x.title })} onClick={() => addToQueue(toItems(album, [x]))} />
               </li>
             );
@@ -116,31 +120,43 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
   );
 }
 
+const MODE_STORAGE_KEY = "musyric.libraryMode";
+const initialMode = (): "albums" | "songs" => {
+  try {
+    return window.localStorage.getItem(MODE_STORAGE_KEY) === "songs" ? "songs" : "albums";
+  } catch {
+    return "albums";
+  }
+};
+
 export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPlayed: () => void }) {
   const { t, engine } = useI18n();
   const player = usePlayer();
-  const { addToQueue } = useQueueActions();
-  const [mode, setMode] = useState<"albums" | "songs">("albums");
+  const { addToQueue, playNext } = useQueueActions();
+  const [mode, setModeState] = useState<"albums" | "songs">(initialMode);
+  const setMode = (next: "albums" | "songs") => {
+    setModeState(next);
+    try {
+      window.localStorage.setItem(MODE_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
   const [history, setHistory] = useState<Load<HistoryEntry[]>>({ state: "loading" });
   const [songs, setSongs] = useState<Load<LibrarySong[]>>({ state: "loading" });
   const [open, setOpen] = useState<HistoryEntry | null>(null);
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    const [albumsRes, songsRes] = await Promise.allSettled([
-      request("history", {}, listOf(isHistoryEntry)),
-      request("library_all_tracks", {}, listOf(isLibrarySong)),
-    ]);
-    if (albumsRes.status === "fulfilled") {
-      setHistory({ state: "ok", data: albumsRes.value });
-      setOpen((prev) => (prev && albumsRes.value.some((h) => h.collection_id === prev.collection_id) ? prev : null));
-    } else {
-      setHistory({ state: "error", message: errorText(albumsRes.reason) });
-    }
-    if (songsRes.status === "fulfilled") {
-      setSongs({ state: "ok", data: songsRes.value });
-    } else {
-      setSongs({ state: "error", message: errorText(songsRes.reason) });
+    try {
+      const snap = await request("library_snapshot", {}, isLibrarySnapshot);
+      setHistory({ state: "ok", data: snap.albums });
+      setSongs({ state: "ok", data: snap.songs });
+      setOpen((prev) => (prev && snap.albums.some((h) => h.collection_id === prev.collection_id) ? prev : null));
+    } catch (err) {
+      const message = errorText(err);
+      setHistory({ state: "error", message });
+      setSongs({ state: "error", message });
     }
   }, []);
 
@@ -289,6 +305,7 @@ export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPl
                             {s.has_lyrics && <span className="muted lib-track__tag">{t("lib.lyrics")}</span>}
                             <span className="num lib-row__time">{s.duration ? formatTime(s.duration) : ""}</span>
                           </Button>
+                          <IconButton icon="playNext" label={t("lib.playNextTrack", { title: s.title })} onClick={() => playNext(songsToItems([s]))} />
                           <IconButton icon="plus" label={t("lib.addTrack", { title: s.title })} onClick={() => addToQueue(songsToItems([s]))} />
                         </li>
                       );

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
@@ -8,48 +8,16 @@ import { errorText } from "../../lib/load";
 import { activeLineIndex, lrcOffsetSeconds, parseLrc, type LyricLine } from "../../lib/lrc";
 import { request } from "../../lib/engine";
 import { isLyrics, type Lyrics } from "../../lib/types";
+import { LEAD_SECONDS, OFFSET_COARSE_MS, OFFSET_STEP_MS, useLyricOffset } from "./lyricsState";
 import { usePlayer, usePlayerTime } from "./PlayerProvider";
 
 type LyricsLoad = { state: "loading" } | { state: "error"; message: string } | { state: "ok"; data: Lyrics };
 
 const MANUAL_SCROLL_PAUSE_MS = 4000;
 const LAST_LINE_SECONDS = 5;
-const LEAD_SECONDS = 0.15; // light a line a hair early; LRC stamps tend to lag the voice
-const OFFSET_STEP_MS = 100;
-const OFFSET_COARSE_MS = 500;
-const OFFSET_LIMIT_MS = 30000;
 const MAX_IMPORT_BYTES = 48 * 1024;
-const OFFSET_STORAGE_KEY = "musyric.lyricOffset.v1";
 
 const reducedMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-function readOffsets(): Record<string, number> {
-  try {
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(OFFSET_STORAGE_KEY) ?? "{}");
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, number] => typeof e[1] === "number"));
-  } catch {
-    return {};
-  }
-}
-
-/** The user's timing nudge for one song, in milliseconds (positive = lyrics sooner), remembered per file. */
-function useLyricOffset(path: string): [number, (ms: number) => void] {
-  const [ms, setMs] = useState(() => readOffsets()[path] ?? 0);
-  const set = useCallback((value: number) => {
-    const next = Math.round(Math.min(Math.max(value, -OFFSET_LIMIT_MS), OFFSET_LIMIT_MS) / OFFSET_STEP_MS) * OFFSET_STEP_MS;
-    setMs(next);
-    try {
-      const all = readOffsets();
-      if (next === 0) delete all[path];
-      else all[path] = next;
-      window.localStorage.setItem(OFFSET_STORAGE_KEY, JSON.stringify(all));
-    } catch {
-      // not remembered; still applied while the song is open
-    }
-  }, [path]);
-  return [ms, set];
-}
 
 /**
  * The line being sung: its text fills from dim to bright, left to right, in step with the audio.
@@ -64,7 +32,8 @@ function SungLine({ line, end, shift, pausedAt }: { line: LyricLine; end: number
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const span = Math.max(end - line.time, 0.25);
+    const maxVocalSpan = Math.max(1.2, Math.min(6.0, line.text.length * 0.085));
+    const span = Math.max(Math.min(end - line.time, maxVocalSpan), 0.25);
     const paint = () => {
       const done = reducedMotion() ? 1 : Math.min(Math.max((getTime() + shift - line.time) / span, 0), 1);
       el.style.setProperty("--sung", `${(done * 100).toFixed(2)}%`);

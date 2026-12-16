@@ -21,6 +21,7 @@ export type Track = {
   year: string;
   genre: string;
   disc_number: number;
+  preview_url: string;
   downloaded: boolean;
   also_in: string[];
 };
@@ -94,6 +95,8 @@ export type LibrarySong = LibraryTrack & {
   duration: number | null;
 };
 
+export type LibrarySnapshot = { albums: HistoryEntry[]; songs: LibrarySong[] };
+
 export type Lyrics = { synced: string | null; plain: string | null };
 
 export type TrackKey = `${number}-${number}`;
@@ -119,8 +122,8 @@ export const isAlbum = (v: unknown): v is Album =>
 
 export const isTrack = (v: unknown): v is Track =>
   isObject(v) && isStr(v.title) && isStr(v.artist) && isStr(v.album) && isInt(v.track_number) &&
-  isInt(v.duration_ms) && isStr(v.year) && isStr(v.genre) && isInt(v.disc_number) && isBool(v.downloaded) &&
-  Array.isArray(v.also_in) && v.also_in.every(isStr);
+  isInt(v.duration_ms) && isStr(v.year) && isStr(v.genre) && isInt(v.disc_number) && isStr(v.preview_url) &&
+  isBool(v.downloaded) && Array.isArray(v.also_in) && v.also_in.every(isStr);
 
 export const isHistoryEntry = (v: unknown): v is HistoryEntry =>
   isObject(v) && isInt(v.collection_id) && isStr(v.artist) && isStr(v.album) &&
@@ -158,6 +161,9 @@ export const isLibraryTrack = (v: unknown): v is LibraryTrack =>
 export const isLibrarySong = (v: unknown): v is LibrarySong =>
   isObject(v) && isInt(v.collection_id) && isStr(v.artist) && isStr(v.album) &&
   isNullable(isStr)(v.year) && (v.duration === null || typeof v.duration === "number") && isLibraryTrack(v);
+
+export const isLibrarySnapshot = (v: unknown): v is LibrarySnapshot =>
+  isObject(v) && listOf(isHistoryEntry)(v.albums) && listOf(isLibrarySong)(v.songs);
 
 export const isLyrics = (v: unknown): v is Lyrics =>
   isObject(v) && isNullable(isStr)(v.synced) && isNullable(isStr)(v.plain);

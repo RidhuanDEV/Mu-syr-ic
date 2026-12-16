@@ -106,6 +106,7 @@ def _methods(root: Path) -> Dict[str, Callable[[Dict[str, Any]], Any]]:
         "history": lambda _p: service.library_albums(),
         "library_tracks": lambda p: service.library_tracks(sidecar._require_int(p, "collection_id")),
         "library_all_tracks": lambda _p: service.library_all_tracks(),
+        "library_snapshot": lambda _p: service.library_snapshot(),
         "lyrics": lambda p: service.read_lyrics(path_param(p)),
         "save_lyrics": lambda p: service.save_lyrics(path_param(p), sidecar._require_str(p, "text", max_len=60_000)),
         "save_lyrics_offset": lambda p: service.save_lyrics_offset(path_param(p), sidecar._require_int(p, "offset_ms")),

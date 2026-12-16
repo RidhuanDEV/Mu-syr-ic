@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { TextField } from "../../components/ui/TextField";
@@ -11,6 +11,7 @@ import {
   type Album, type DownloadSummary, type QueueJob, type Track, type TrackKey,
 } from "../../lib/types";
 import { TrackRow, type TrackProgress } from "./TrackRow";
+import { useTrackPreview } from "./useTrackPreview";
 
 // Same estimate as the CLI: AAC at the default 256 kbps.
 const estimateMb = (ms: number): number => (ms / 1000) * 256 / 8 / 1024;
@@ -22,32 +23,66 @@ export const progressKey = (collectionId: number, disc: number, track: number): 
 
 
 type Props = {
+  active: boolean;
   engineReady: boolean;
   progress: ReadonlyMap<string, TrackProgress>;
   jobs: QueueJob[];
   lastSummary: DownloadSummary | null;
 };
 
-export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) {
+export function SearchView({ active, engineReady, progress, jobs, lastSummary }: Props) {
   const { t, engine } = useI18n();
   const [query, setQuery] = useState("");
+  const [lastArtist, setLastArtist] = useState("");
+  const [coverAttempt, setCoverAttempt] = useState(0);
   const [albums, setAlbums] = useState<Load<Album[]>>({ state: "idle" });
   const [selected, setSelected] = useState<Album | null>(null);
   const [tracks, setTracks] = useState<Load<Track[] | null>>({ state: "idle" });
   const [checked, setChecked] = useState<ReadonlySet<TrackKey>>(new Set());
+  const searchReqRef = useRef(0);
+  const tracksReqRef = useRef(0);
+  const savedSelectionRef = useRef<Map<number, ReadonlySet<TrackKey>>>(new Map());
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
+  const isAlbumActive = (collectionId: number): boolean =>
+    jobsRef.current.some((j) => j.collection_id === collectionId && (j.state === "running" || j.state === "queued"));
   const notify = useToast();
+  const preview = useTrackPreview();
+
+  useEffect(() => {
+    const activeIds = new Set(
+      jobs.filter((j) => j.state === "running" || j.state === "queued").map((j) => j.collection_id),
+    );
+    for (const id of savedSelectionRef.current.keys()) {
+      if (!activeIds.has(id)) savedSelectionRef.current.delete(id);
+    }
+  }, [jobs]);
+
+  useEffect(() => {
+    if (!active) preview.stop();
+  }, [active, preview.stop]);
 
   const loadTracks = useCallback(async (album: Album, preselect: boolean) => {
+    const seq = ++tracksReqRef.current;
     if (preselect) setTracks({ state: "loading" });
     try {
       const data = await request("tracks", { album }, isNullableListOf(isTrack));
+      if (seq !== tracksReqRef.current) return;
       setTracks({ state: "ok", data });
-      // Pre-select what is missing: not on disk, and not already saved in another album.
+      // Pre-select what is missing; keep saved selection only while a download for this album is active.
       if (preselect) {
-        setChecked(new Set((data ?? []).filter((x) => !x.downloaded && x.also_in.length === 0)
-          .map((x) => trackKey(x.disc_number, x.track_number))));
+        const list = data ?? [];
+        const validKeys = new Set(list.map((x) => trackKey(x.disc_number, x.track_number)));
+        const saved = isAlbumActive(album.collection_id) ? savedSelectionRef.current.get(album.collection_id) : undefined;
+        if (saved) {
+          setChecked(new Set([...saved].filter((k) => validKeys.has(k))));
+        } else {
+          setChecked(new Set(list.filter((x) => !x.downloaded && x.also_in.length === 0)
+            .map((x) => trackKey(x.disc_number, x.track_number))));
+        }
       }
     } catch (err) {
+      if (seq !== tracksReqRef.current) return;
       setTracks({ state: "error", message: errorText(err) });
     }
   }, []);
@@ -57,23 +92,43 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
     if (lastSummary && selected && lastSummary.collection_id === selected.collection_id) void loadTracks(selected, false);
   }, [lastSummary, selected, loadTracks]);
 
-  async function search(e: FormEvent) {
-    e.preventDefault();
-    const artist = query.trim();
+  async function runSearch(artist: string) {
     if (!artist) return;
+    preview.stop();
+    const seq = ++searchReqRef.current;
+    tracksReqRef.current++;
+    setLastArtist(artist);
+    setCoverAttempt((c) => c + 1);
     setAlbums({ state: "loading" });
     setSelected(null);
     setTracks({ state: "idle" });
     try {
-      setAlbums({ state: "ok", data: await request("albums", { artist }, listOf(isAlbum)) });
+      const data = await request("albums", { artist }, listOf(isAlbum));
+      if (seq !== searchReqRef.current) return;
+      setAlbums({ state: "ok", data });
     } catch (err) {
+      if (seq !== searchReqRef.current) return;
       setAlbums({ state: "error", message: errorText(err) });
     }
   }
 
+  function search(e: FormEvent) {
+    e.preventDefault();
+    void runSearch(query.trim());
+  }
+
   function openAlbum(album: Album) {
+    if (selected?.collection_id === album.collection_id && tracks.state !== "error") return;
+    preview.stop();
     setSelected(album);
+    setChecked(isAlbumActive(album.collection_id) ? (savedSelectionRef.current.get(album.collection_id) ?? new Set()) : new Set());
     void loadTracks(album, true);
+  }
+
+  function retryTracks() {
+    if (!selected) return;
+    setCoverAttempt((c) => c + 1);
+    void loadTracks(selected, true);
   }
 
   async function enqueue(keys: number[][], urls?: Record<string, string>) {
@@ -97,8 +152,15 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
       const next = new Set(prev);
       if (on) next.add(key);
       else next.delete(key);
+      if (selected && isAlbumActive(selected.collection_id)) savedSelectionRef.current.set(selected.collection_id, next);
       return next;
     });
+  }
+
+  function toggleAll(on: boolean) {
+    const next = on ? new Set(trackList.map((x) => trackKey(x.disc_number, x.track_number))) : new Set<TrackKey>();
+    setChecked(next);
+    if (selected && isAlbumActive(selected.collection_id)) savedSelectionRef.current.set(selected.collection_id, next);
   }
 
   return (
@@ -115,14 +177,21 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
         <div className="albums__body" data-tour="albums">
           {albums.state === "idle" && <p className="muted pad">{t("search.idle")}</p>}
           {albums.state === "loading" && <p className="muted pad">{t("search.loading")}</p>}
-          {albums.state === "error" && <p className="error pad" role="alert">{t("search.error", { message: engine(albums.message) })}</p>}
-          {albums.state === "ok" && albums.data.length === 0 && <p className="muted pad">{t("search.empty", { q: query.trim() })}</p>}
+          {albums.state === "error" && (
+            <div className="search-error">
+              <p className="error" role="alert">{engine(albums.message)}</p>
+              <Button variant="ghost" disabled={!engineReady} onClick={() => void runSearch(lastArtist)}>
+                {t("search.retry")}
+              </Button>
+            </div>
+          )}
+          {albums.state === "ok" && albums.data.length === 0 && <p className="muted pad">{t("search.empty", { q: lastArtist })}</p>}
           {albums.state === "ok" && albums.data.length > 0 && (
             <ul className="album-list">
               {albums.data.map((a) => (
                 <li key={a.collection_id}>
                   <Button variant="row" aria-current={selected?.collection_id === a.collection_id || undefined} onClick={() => openAlbum(a)}>
-                    <img src={thumb(a.cover_url_hq)} alt="" width={48} height={48} loading="lazy" />
+                    <img key={`${a.collection_id}-${coverAttempt}`} src={thumb(a.cover_url_hq)} alt="" width={48} height={48} loading="lazy" />
                     <span className="album-row__text">
                       <span className="album-row__title">{a.album}</span>
                       <span className="muted">{[a.year, t("search.tracks", { n: a.track_count })].filter(Boolean).join(" · ")}</span>
@@ -142,7 +211,7 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
         {selected && (
           <>
             <div className="detail__head">
-              <img src={selected.cover_url_hq} alt={t("search.coverAlt", { album: selected.album })} width={120} height={120} className="detail__cover" />
+              <img key={`${selected.collection_id}-${coverAttempt}`} src={selected.cover_url_hq} alt={t("search.coverAlt", { album: selected.album })} width={120} height={120} className="detail__cover" />
               <div>
                 <p className="eyebrow">{t("search.albumEyebrow", { n: selected.track_count })}</p>
                 <h2>{selected.album}</h2>
@@ -151,13 +220,20 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
             </div>
 
             {tracks.state === "loading" && <p className="muted pad">{t("search.loadingTracks")}</p>}
-            {tracks.state === "error" && <p className="error pad" role="alert">{engine(tracks.message)}</p>}
+            {tracks.state === "error" && (
+              <div className="search-error">
+                <p className="error" role="alert">{engine(tracks.message)}</p>
+                <Button variant="ghost" disabled={!engineReady} onClick={retryTracks}>
+                  {t("search.retry")}
+                </Button>
+              </div>
+            )}
             {tracks.state === "ok" && tracks.data === null && <p className="error pad" role="alert">{t("search.noTracks")}</p>}
             {trackList.length > 0 && (
               <>
                 <div className="tracks-toolbar">
                   <Checkbox checked={n === trackList.length} indeterminate={n > 0 && n < trackList.length}
-                    onChange={(on) => setChecked(on ? new Set(trackList.map((x) => trackKey(x.disc_number, x.track_number))) : new Set())}>
+                    onChange={toggleAll}>
                     {t("search.selectAll")}
                   </Checkbox>
                 </div>
@@ -170,6 +246,9 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
                     return (
                       <TrackRow key={key} track={x} number={number} checked={checked.has(key)}
                         progress={progress.get(progressKey(selected.collection_id, x.disc_number, x.track_number))}
+                        previewStatus={preview.activeKey === key ? preview.status : "idle"}
+                        previewProgress={preview.activeKey === key ? preview.progress : 0}
+                        onPreviewToggle={() => preview.toggle(key, x.preview_url)}
                         onToggle={(on) => toggle(key, on)} onRetry={() => enqueueOrNotify(one)}
                         onLink={(url) => enqueue(one, { [key]: url })} />
                     );
@@ -187,7 +266,10 @@ export function SearchView({ engineReady, progress, jobs, lastSummary }: Props) 
               )}
               <span className="muted num">{t("search.selectedSize", { n, mb: selectedMb.toFixed(0) })}</span>
               <Button variant="primary" disabled={!engineReady || n === 0}
-                onClick={() => enqueueOrNotify(selectedTracks.map((x) => [x.disc_number, x.track_number]))}>
+                onClick={() => {
+                  if (selected) savedSelectionRef.current.set(selected.collection_id, checked);
+                  enqueueOrNotify(selectedTracks.map((x) => [x.disc_number, x.track_number]));
+                }}>
                 {n === 0 ? t("search.downloadNone") : n === 1 ? t("search.downloadOne") : t("search.downloadMany", { n })}
               </Button>
             </footer>

@@ -3,7 +3,8 @@ import { Button } from "../../components/ui/Button";
 import { TextField } from "../../components/ui/TextField";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
-import { login, onSessionExpired, sessionStatus, type Session } from "../../lib/remote";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { DEFAULT_SERVER, login, onSessionExpired, register, sessionStatus, type Session } from "../../lib/remote";
 
 // Server mode only: shows the sign-in form until the Rust side holds a session, and again when it expires.
 // The password goes straight to Rust (remote_login) and is never stored; Rust keeps the refresh token.
@@ -35,21 +36,28 @@ function CheckingView() {
   return <main className="login"><p className="muted" role="status">{t("login.checking")}</p></main>;
 }
 
+type Mode = "signIn" | "signUp";
+
 function LoginView({ lastSession, onSignedIn }: { lastSession: Session | null; onSignedIn: () => void }) {
   const { t, engine } = useI18n();
-  const [server, setServer] = useState(lastSession?.server ?? "");
+  const [mode, setMode] = useState<Mode>("signIn");
+  const [server, setServer] = useState(lastSession?.server ?? DEFAULT_SERVER);
   const [email, setEmail] = useState(lastSession?.email ?? "");
   const [password, setPassword] = useState("");
+  const [invite, setInvite] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const signUp = mode === "signUp";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await login(server, email, password);
+      if (signUp) await register(server, email, password, invite);
+      else await login(server, email, password);
       setPassword("");
+      setInvite("");
       onSignedIn();
     } catch (err) {
       setError(engine(errorText(err)));
@@ -61,17 +69,28 @@ function LoginView({ lastSession, onSignedIn }: { lastSession: Session | null; o
   return (
     <main className="login">
       <form className="login__form" onSubmit={(e) => void submit(e)} aria-labelledby="login-title">
-        <h1 id="login-title">{t("login.title")}</h1>
+        <h1 id="login-title">{signUp ? t("login.signUpTitle") : t("login.title")}</h1>
         <p className="muted">{t("login.intro")}</p>
-        <TextField label={t("login.server")} type="url" inputMode="url" autoComplete="url" required
-          placeholder={t("login.serverPlaceholder")} value={server} onChange={(e) => setServer(e.target.value)} />
-        <TextField label={t("login.email")} type="email" autoComplete="username" required
+        <SegmentedControl label={t("login.mode")} hideLabel value={mode} disabled={busy}
+          options={[{ value: "signIn", label: t("login.title") }, { value: "signUp", label: t("login.signUpTitle") }]}
+          onChange={(next) => { setMode(next); setError(null); }} />
+        {!DEFAULT_SERVER && (
+          <TextField label={t("login.server")} type="url" inputMode="url" autoComplete="url" required
+            placeholder={t("login.serverPlaceholder")} value={server} onChange={(e) => setServer(e.target.value)} />
+        )}
+        <TextField label={t("login.email")} type="email" autoComplete={signUp ? "email" : "username"} required
           value={email} onChange={(e) => setEmail(e.target.value)} />
-        <TextField label={t("login.password")} type="password" autoComplete="current-password" required
+        <TextField label={t("login.password")} type="password" autoComplete={signUp ? "new-password" : "current-password"}
+          required minLength={signUp ? 8 : undefined} maxLength={72}
+          hint={signUp ? t("login.passwordHint") : undefined}
           value={password} onChange={(e) => setPassword(e.target.value)} />
+        {signUp && (
+          <TextField label={t("login.invite")} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} required
+            hint={t("login.inviteHint")} value={invite} onChange={(e) => setInvite(e.target.value)} />
+        )}
         {error && <p className="error" role="alert">{error}</p>}
-        <Button type="submit" variant="primary" busy={busy}>{t("login.submit")}</Button>
-        <p className="muted login__hint">{t("login.noAccount")}</p>
+        <Button type="submit" variant="primary" busy={busy}>{signUp ? t("login.signUpSubmit") : t("login.submit")}</Button>
+        {!signUp && <p className="muted login__hint">{t("login.noAccount")}</p>}
       </form>
     </main>
   );

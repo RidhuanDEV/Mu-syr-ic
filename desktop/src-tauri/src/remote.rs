@@ -334,6 +334,39 @@ pub async fn remote_login(
     remote: State<'_, Remote>,
 ) -> Result<Status, String> {
     let origin = parse_server(&server)?;
+    sign_in(&remote, origin, &email, &password).await
+}
+
+/// Creates an account (the server requires its invite code), then signs in with it.
+#[tauri::command]
+pub async fn remote_register(
+    server: String,
+    email: String,
+    password: String,
+    invite_code: String,
+    remote: State<'_, Remote>,
+) -> Result<Status, String> {
+    let origin = parse_server(&server)?;
+    let url = Url::parse(&origin)
+        .and_then(|b| b.join("/api/auth/register"))
+        .map_err(|e| e.to_string())?;
+    let response = remote
+        .client
+        .post(url)
+        .timeout(Duration::from_secs(30))
+        .json(&serde_json::json!({
+            "email": email.trim(),
+            "password": password,
+            "invite_code": invite_code.trim(),
+        }))
+        .send()
+        .await
+        .map_err(network_error)?;
+    read_envelope::<serde_json::Value>(response).await?;
+    sign_in(&remote, origin, &email, &password).await
+}
+
+async fn sign_in(remote: &Remote, origin: String, email: &str, password: &str) -> Result<Status, String> {
     let url = Url::parse(&origin)
         .and_then(|b| b.join("/api/auth/login"))
         .map_err(|e| e.to_string())?;

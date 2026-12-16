@@ -79,8 +79,9 @@ type RefreshInput struct {
 }
 type RegisterInput struct {
 	Body struct {
-		Email    string `json:"email" format:"email"`
-		Password string `json:"password" minLength:"6" maxLength:"72"`
+		Email      string `json:"email" format:"email"`
+		Password   string `json:"password" minLength:"8" maxLength:"72"`
+		InviteCode string `json:"invite_code,omitempty" required:"false" maxLength:"128" doc:"Required unless sign-up is open to everyone"`
 	}
 }
 type UserInput struct{ Body CreateUserBody }

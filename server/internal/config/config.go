@@ -75,6 +75,9 @@ type Config struct {
 	SMTPAllowlist          string
 	// RegistrationEnabled opens POST /api/auth/register to anyone. Off by default: an admin creates accounts.
 	RegistrationEnabled bool
+	// RegistrationInviteCode, when set, lets people who know it register themselves (POST /api/auth/register
+	// with invite_code). Change it to stop new sign-ups; existing accounts are not affected.
+	RegistrationInviteCode string
 	// Music engine (Python worker in the repository's musyric package) and per-user storage.
 	MusicDataDir           string
 	MusicPython            string
@@ -366,6 +369,10 @@ func Load() (Config, error) {
 	}
 	if c.RegistrationEnabled, err = boolean("REGISTRATION_ENABLED", false); err != nil {
 		return c, fmt.Errorf("REGISTRATION_ENABLED: %w", err)
+	}
+	c.RegistrationInviteCode = strings.TrimSpace(os.Getenv("REGISTRATION_INVITE_CODE"))
+	if c.Environment == "production" && c.RegistrationInviteCode != "" && len(c.RegistrationInviteCode) < 12 {
+		return c, errors.New("REGISTRATION_INVITE_CODE must be at least 12 characters in production")
 	}
 	c.MusicDataDir = getenv("MUSIC_DATA_DIR", "./data/users")
 	c.MusicPython = getenv("MUSIC_PYTHON", "python3")

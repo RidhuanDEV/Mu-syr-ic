@@ -15,6 +15,37 @@ class TrackInfo:
     year: str
     genre: str
     disc_number: int = 1
+    preview_url: str = ""
+
+class ItunesError(RuntimeError):
+    pass
+
+ITUNES_TIMEOUT = (4, 8)
+ITUNES_NETWORK_ERROR = "Could not reach iTunes. Check your internet connection or DNS and try again."
+ITUNES_TIMEOUT_ERROR = "iTunes took too long to respond. Try again."
+ITUNES_RATE_LIMIT_ERROR = "iTunes is temporarily limiting requests. Wait a moment and try again."
+ITUNES_SERVER_ERROR = "iTunes returned a temporary server error. Try again."
+
+def _itunes_get(url: str, params: dict) -> Optional[dict]:
+    """Performs an iTunes API GET request, failing fast on network/rate-limit/server errors."""
+    try:
+        response = requests.get(url, params=params, timeout=ITUNES_TIMEOUT)
+    except requests.Timeout as err:
+        raise ItunesError(ITUNES_TIMEOUT_ERROR) from err
+    except requests.RequestException as err:
+        raise ItunesError(ITUNES_NETWORK_ERROR) from err
+
+    if response.status_code in (403, 429):
+        raise ItunesError(ITUNES_RATE_LIMIT_ERROR)
+    if response.status_code >= 500:
+        raise ItunesError(ITUNES_SERVER_ERROR)
+    if response.status_code != 200:
+        return None
+
+    try:
+        return response.json()
+    except ValueError as err:
+        raise ItunesError(ITUNES_SERVER_ERROR) from err
 
 @dataclass
 class AlbumInfo:
@@ -39,59 +70,54 @@ def get_artist_albums(artist: str) -> List[AlbumInfo]:
         }
         if country:
             artist_params["country"] = country
-            
-        try:
-            artist_resp = requests.get(url, params=artist_params, timeout=10)
-            if artist_resp.status_code != 200:
-                continue
-                
-            artist_data = artist_resp.json()
-            results = artist_data.get("results", [])
-            if not results:
-                continue
-                
-            # Find best matching artists using fuzzy ratio
-            best_artists = []
-            clean_artist = artist.lower().strip('. ')
-            for a in results:
-                aname = a.get("artistName", "").lower()
-                clean_aname = aname.strip('. ')
-                ratio = max(fuzz.ratio(artist.lower(), aname), fuzz.ratio(clean_artist, clean_aname))
-                if ratio >= 80:
-                    best_artists.append((ratio, a.get("artistId")))
-                    
-            best_artists.sort(key=lambda x: x[0], reverse=True)
-            if not best_artists:
-                best_artists = [(100, results[0].get("artistId"))]
-                
-            # Take artists matching the highest tier score
-            max_score = best_artists[0][0]
-            top_artist_ids = [aid for score, aid in best_artists if score >= max(80, max_score - 10)]
-            
-            albums = []
-            seen_ids = set()
-            for aid in top_artist_ids:
-                lookup_url = "https://itunes.apple.com/lookup"
-                lookup_params = {"id": aid, "entity": "album", "limit": 100}
-                if country:
-                    lookup_params["country"] = country
-                lookup_resp = requests.get(lookup_url, params=lookup_params, timeout=10)
-                if lookup_resp.status_code == 200:
-                    lookup_data = lookup_resp.json()
-                    for item in lookup_data.get("results", []):
-                        if item.get("wrapperType") == "collection":
-                            cid = item.get("collectionId")
-                            if cid and cid not in seen_ids:
-                                seen_ids.add(cid)
-                                albums.append(_parse_album_result(item))
-                                
-            if albums:
-                # Sort albums by year descending (newest first)
-                albums.sort(key=lambda a: a.year, reverse=True)
-                return albums
-        except Exception:
+
+        artist_data = _itunes_get(url, artist_params)
+        if not artist_data:
             continue
-            
+
+        results = artist_data.get("results", [])
+        if not results:
+            continue
+
+        # Find best matching artists using fuzzy ratio
+        best_artists = []
+        clean_artist = artist.lower().strip('. ')
+        for a in results:
+            aname = a.get("artistName", "").lower()
+            clean_aname = aname.strip('. ')
+            ratio = max(fuzz.ratio(artist.lower(), aname), fuzz.ratio(clean_artist, clean_aname))
+            if ratio >= 80:
+                best_artists.append((ratio, a.get("artistId")))
+
+        best_artists.sort(key=lambda x: x[0], reverse=True)
+        if not best_artists:
+            best_artists = [(100, results[0].get("artistId"))]
+
+        # Take artists matching the highest tier score
+        max_score = best_artists[0][0]
+        top_artist_ids = [aid for score, aid in best_artists if score >= max(80, max_score - 10)]
+
+        albums = []
+        seen_ids = set()
+        for aid in top_artist_ids:
+            lookup_url = "https://itunes.apple.com/lookup"
+            lookup_params = {"id": aid, "entity": "album", "limit": 100}
+            if country:
+                lookup_params["country"] = country
+            lookup_data = _itunes_get(lookup_url, lookup_params)
+            if lookup_data:
+                for item in lookup_data.get("results", []):
+                    if item.get("wrapperType") == "collection":
+                        cid = item.get("collectionId")
+                        if cid and cid not in seen_ids:
+                            seen_ids.add(cid)
+                            albums.append(_parse_album_result(item))
+
+        if albums:
+            # Sort albums by year descending (newest first)
+            albums.sort(key=lambda a: a.year, reverse=True)
+            return albums
+
     return []
 
 def search_album(artist: str, album: str) -> Optional[AlbumInfo]:
@@ -166,38 +192,37 @@ def get_tracks(collection_id: int) -> List[TrackInfo]:
         }
         if country:
             params["country"] = country
-            
-        try:
-            response = requests.get(url, params=params, timeout=10)
-            if response.status_code != 200:
-                continue
-            data = response.json()
-            
-            tracks = []
-            for item in data.get("results", []):
-                if item.get("wrapperType") == "track" and item.get("kind") == "song":
-                    release_date = item.get("releaseDate", "")
-                    year = release_date[:4] if release_date else ""
-                    
-                    track = TrackInfo(
-                        title=item.get("trackName", "Unknown Title"),
-                        artist=item.get("artistName", "Unknown Artist"),
-                        album=item.get("collectionName", "Unknown Album"),
-                        track_number=item.get("trackNumber", 0),
-                        duration_ms=item.get("trackTimeMillis", 0),
-                        year=year,
-                        genre=item.get("primaryGenreName", "Unknown Genre"),
-                        disc_number=item.get("discNumber") or 1,
-                    )
-                    tracks.append(track)
 
-            if tracks:
-                # Track numbers restart on every disc, so order by disc first
-                tracks.sort(key=lambda t: (t.disc_number, t.track_number))
-                return tracks
-        except Exception:
+        data = _itunes_get(url, params)
+        if not data:
             continue
-            
+
+        tracks = []
+        for item in data.get("results", []):
+            if item.get("wrapperType") == "track" and item.get("kind") == "song":
+                release_date = item.get("releaseDate", "")
+                year = release_date[:4] if release_date else ""
+                raw_preview = item.get("previewUrl")
+                preview_url = raw_preview if isinstance(raw_preview, str) and raw_preview.startswith("https://") else ""
+
+                track = TrackInfo(
+                    title=item.get("trackName", "Unknown Title"),
+                    artist=item.get("artistName", "Unknown Artist"),
+                    album=item.get("collectionName", "Unknown Album"),
+                    track_number=item.get("trackNumber", 0),
+                    duration_ms=item.get("trackTimeMillis", 0),
+                    year=year,
+                    genre=item.get("primaryGenreName", "Unknown Genre"),
+                    disc_number=item.get("discNumber") or 1,
+                    preview_url=preview_url,
+                )
+                tracks.append(track)
+
+        if tracks:
+            # Track numbers restart on every disc, so order by disc first
+            tracks.sort(key=lambda t: (t.disc_number, t.track_number))
+            return tracks
+
     return []
 
 MAX_COVER_BYTES = 10 * 1024 * 1024

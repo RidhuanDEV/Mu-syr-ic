@@ -126,6 +126,28 @@ class MigrationTests(TempDirsTestCase):
         db.init_db()
         self.assertEqual(list(self.data_dir.glob("*.bak-*")), [])
 
+    def test_v2_database_migrates_to_add_duration_column(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        db_path = self.data_dir / "history.db"
+        with closing(sqlite3.connect(db_path)) as conn, conn:
+            conn.execute("CREATE TABLE albums (collection_id INTEGER PRIMARY KEY, artist TEXT NOT NULL, "
+                         "album TEXT NOT NULL, track_count INTEGER, year TEXT, folder_path TEXT, "
+                         "last_downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+            conn.execute("CREATE TABLE tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, collection_id INTEGER NOT NULL, "
+                         "disc_number INTEGER NOT NULL DEFAULT 1, track_number INTEGER NOT NULL, title TEXT NOT NULL, "
+                         "file_path TEXT NOT NULL, downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                         "UNIQUE(collection_id, disc_number, track_number))")
+            conn.execute("INSERT INTO albums (collection_id, artist, album) VALUES (9, 'A', 'B')")
+            conn.execute("INSERT INTO tracks (collection_id, disc_number, track_number, title, file_path) "
+                         "VALUES (9, 1, 1, 'Song', '/x/01 - Song.m4a')")
+
+        db.init_db()
+        with closing(sqlite3.connect(db_path)) as conn:
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(tracks)")]
+            row = conn.execute("SELECT title, duration FROM tracks WHERE collection_id = 9").fetchone()
+        self.assertIn("duration", cols)
+        self.assertEqual(row, ("Song", None))
+
 
 class SyncFromDiskTests(TempDirsTestCase):
     def test_untagged_files_get_their_number_from_the_filename_and_unnumbered_ones_are_skipped(self) -> None:
@@ -325,6 +347,31 @@ class DownloadStageTests(TrackRunnerTestCase):
         self.assertNotIn("searching", [s for s, _ in stages])
         self.assertEqual(outcome, "failed")
 
+    def test_existing_file_is_skipped_and_recorded(self) -> None:
+        from musyric import service
+        track = make_track(1, 1, "Hey You")
+        album = itunes_client.AlbumInfo(
+            collection_id=1065975633, artist="Pink Floyd", album="The Wall",
+            cover_url_hq="", track_count=26, year="1979",
+        )
+        album_dir = self.music_dir / "Pink Floyd" / "The Wall"
+        album_dir.mkdir(parents=True, exist_ok=True)
+        layout = service.AlbumLayout(
+            album=album, tracks=[track], album_dir=album_dir,
+            cover_path=album_dir / "cover.jpg", total_discs=1,
+        )
+        existing = layout.path_for(track)
+        existing.write_bytes(b"already downloaded")
+        stages = []
+        with mock.patch.object(service, "_audio_seconds", return_value=280.24):
+            outcome = service.download_track(layout, track, lambda s, d=None: stages.append((s, d)))
+        self.assertEqual(outcome, "skipped")
+        self.assertEqual(stages, [("skipped", None)])
+        self.assertEqual(db.get_downloaded_track_keys(1065975633), {(1, 1)})
+        with closing(db.get_connection()) as conn:
+            row = conn.execute("SELECT duration FROM tracks WHERE collection_id = ?", (1065975633,)).fetchone()
+        self.assertEqual(row[0], 280.2)
+
 
 class LengthCheckTests(TrackRunnerTestCase):
     def test_longer_match_is_trimmed_and_a_length_mismatch_is_reported(self) -> None:
@@ -513,6 +560,34 @@ class FirstRunAndLibraryScopeTests(TempDirsTestCase):
         )
         self.assertTrue(all(s["collection_id"] in (101, 102) for s in songs))
 
+    def test_library_snapshot_backfills_duration_and_filters_active_dir(self) -> None:
+        from musyric import service
+        folder = self.music_dir / "Artist" / "Album"
+        folder.mkdir(parents=True)
+        track = folder / "01 - Track.m4a"
+        track.write_bytes(b"audio")
+        db.record_download(301, "Artist", "Album", 1, "2024", folder, 1, "Track", track)
+
+        alt_root = self.music_dir.parent / "OutsideMusic"
+        out_folder = alt_root / "Other" / "Album"
+        out_folder.mkdir(parents=True)
+        out_track = out_folder / "01 - Out.m4a"
+        out_track.write_bytes(b"audio")
+        db.record_download(302, "Other", "Album", 1, "2024", out_folder, 1, "Out", out_track)
+
+        fake_mp4 = mock.MagicMock()
+        fake_mp4.return_value.info.length = 185.42
+        with mock.patch("mutagen.mp4.MP4", fake_mp4):
+            snap1 = service.library_snapshot(sync=False)
+            self.assertEqual([a["collection_id"] for a in snap1["albums"]], [301])
+            self.assertEqual(len(snap1["songs"]), 1)
+            self.assertEqual(snap1["songs"][0]["duration"], 185.4)
+            self.assertEqual(fake_mp4.call_count, 1)
+
+            snap2 = service.library_snapshot(sync=False)
+            self.assertEqual(snap2["songs"][0]["duration"], 185.4)
+            self.assertEqual(fake_mp4.call_count, 1)  # second call reads cached SQLite duration
+
 
 class LockedReplaceTests(TrackRunnerTestCase):
     def test_locked_file_replace_returns_failed_without_crashing(self) -> None:
@@ -611,6 +686,110 @@ class LyricsEnhancementTests(TempDirsTestCase):
             result = service.refetch_lyrics(str(song))
         self.assertEqual(result, {"synced": "[00:05.00]Hey you\n", "plain": None})
         self.assertTrue(song.with_suffix(".lrc").is_file())
+
+
+class ItunesClientTests(unittest.TestCase):
+    def test_dns_or_connection_error_fails_fast(self) -> None:
+        with mock.patch.object(
+            itunes_client.requests, "get", side_effect=requests.ConnectionError("getaddrinfo failed")
+        ) as get:
+            with self.assertRaises(itunes_client.ItunesError) as albums_err:
+                itunes_client.get_artist_albums("Netral")
+            self.assertEqual(str(albums_err.exception), itunes_client.ITUNES_NETWORK_ERROR)
+            self.assertEqual(get.call_count, 1)
+
+            get.reset_mock()
+            with self.assertRaises(itunes_client.ItunesError) as tracks_err:
+                itunes_client.get_tracks(1880327694)
+            self.assertEqual(str(tracks_err.exception), itunes_client.ITUNES_NETWORK_ERROR)
+            self.assertEqual(get.call_count, 1)
+
+    def test_timeout_fails_fast(self) -> None:
+        with mock.patch.object(
+            itunes_client.requests, "get", side_effect=requests.Timeout("timed out")
+        ) as get:
+            with self.assertRaises(itunes_client.ItunesError) as err:
+                itunes_client.get_tracks(1880327694)
+            self.assertEqual(str(err.exception), itunes_client.ITUNES_TIMEOUT_ERROR)
+            self.assertEqual(get.call_count, 1)
+
+    def test_rate_limit_429_fails_fast(self) -> None:
+        resp = mock.Mock(status_code=429)
+        with mock.patch.object(itunes_client.requests, "get", return_value=resp) as get:
+            with self.assertRaises(itunes_client.ItunesError) as albums_err:
+                itunes_client.get_artist_albums("Netral")
+            self.assertEqual(str(albums_err.exception), itunes_client.ITUNES_RATE_LIMIT_ERROR)
+            self.assertEqual(get.call_count, 1)
+
+            get.reset_mock()
+            with self.assertRaises(itunes_client.ItunesError) as tracks_err:
+                itunes_client.get_tracks(1880327694)
+            self.assertEqual(str(tracks_err.exception), itunes_client.ITUNES_RATE_LIMIT_ERROR)
+            self.assertEqual(get.call_count, 1)
+
+    def test_empty_200_falls_back_across_storefronts_and_returns_empty(self) -> None:
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {"resultCount": 0, "results": []}
+        with mock.patch.object(itunes_client.requests, "get", return_value=resp) as get:
+            self.assertEqual(itunes_client.get_tracks(1880327694), [])
+            self.assertEqual(get.call_count, 3)
+
+            get.reset_mock()
+            self.assertEqual(itunes_client.get_artist_albums("Unknown Artist"), [])
+            self.assertEqual(get.call_count, 3)
+
+    def test_get_tracks_parses_preview_url(self) -> None:
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {
+            "resultCount": 3,
+            "results": [
+                {
+                    "wrapperType": "track",
+                    "kind": "song",
+                    "trackName": "With Preview",
+                    "artistName": "Netral",
+                    "collectionName": "Album",
+                    "trackNumber": 1,
+                    "trackTimeMillis": 180000,
+                    "releaseDate": "2022-01-01T08:00:00Z",
+                    "primaryGenreName": "Rock",
+                    "discNumber": 1,
+                    "previewUrl": "https://audio-ssl.itunes.apple.com/sample.m4a",
+                },
+                {
+                    "wrapperType": "track",
+                    "kind": "song",
+                    "trackName": "No Preview",
+                    "artistName": "Netral",
+                    "collectionName": "Album",
+                    "trackNumber": 2,
+                    "trackTimeMillis": 200000,
+                    "releaseDate": "2022-01-01T08:00:00Z",
+                    "primaryGenreName": "Rock",
+                    "discNumber": 1,
+                },
+                {
+                    "wrapperType": "track",
+                    "kind": "song",
+                    "trackName": "Insecure Preview",
+                    "artistName": "Netral",
+                    "collectionName": "Album",
+                    "trackNumber": 3,
+                    "trackTimeMillis": 210000,
+                    "releaseDate": "2022-01-01T08:00:00Z",
+                    "primaryGenreName": "Rock",
+                    "discNumber": 1,
+                    "previewUrl": "http://example.com/insecure.m4a",
+                },
+            ],
+        }
+        with mock.patch.object(itunes_client.requests, "get", return_value=resp):
+            tracks = itunes_client.get_tracks(1880327694)
+        self.assertEqual([t.preview_url for t in tracks], [
+            "https://audio-ssl.itunes.apple.com/sample.m4a",
+            "",
+            "",
+        ])
 
 
 if __name__ == "__main__":
