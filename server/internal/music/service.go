@@ -121,6 +121,19 @@ func IsYouTubeURL(raw string) bool {
 type Service struct {
 	Queries musyricdb.Querier
 	Engine  Engine
+	Live    *LivePool // optional: warm per-user processes for quick requests
+}
+
+// quick runs a short request in the user's live engine, or one-shot when the pool is off, full, or its
+// process died before answering. Downloads never come here.
+func (s *Service) quick(ctx context.Context, userID, method string, params any) (json.RawMessage, error) {
+	if s.Live != nil {
+		out, err := s.Live.Call(ctx, userID, method, params)
+		if !errors.Is(err, errLiveUnavailable) {
+			return out, err
+		}
+	}
+	return s.Engine.Call(ctx, userID, method, params, nil)
 }
 
 func (s *Service) ready() error {
@@ -147,7 +160,7 @@ func (s *Service) Albums(ctx context.Context, userID, artist string) (json.RawMe
 	if artist == "" || utf8.RuneCountInString(artist) > 200 {
 		return nil, invalid("artist must be 1-200 characters")
 	}
-	out, err := s.Engine.Call(ctx, userID, "albums", map[string]any{"artist": artist}, nil)
+	out, err := s.quick(ctx, userID, "albums", map[string]any{"artist": artist})
 	if err != nil {
 		return nil, engineFault(err)
 	}
@@ -159,7 +172,7 @@ func (s *Service) Tracks(ctx context.Context, userID string, album Album) (json.
 	if err := (DownloadRequest{Album: album, Keys: [][2]int{{1, 1}}}).Validate(); err != nil {
 		return nil, err
 	}
-	out, err := s.Engine.Call(ctx, userID, "tracks", map[string]any{"album": album}, nil)
+	out, err := s.quick(ctx, userID, "tracks", map[string]any{"album": album})
 	if err != nil {
 		return nil, engineFault(err)
 	}
@@ -168,7 +181,7 @@ func (s *Service) Tracks(ctx context.Context, userID string, album Album) (json.
 
 // Library lists every playable track in the user's folder; paths are relative to it.
 func (s *Service) Library(ctx context.Context, userID string) (json.RawMessage, error) {
-	out, err := s.Engine.Call(ctx, userID, "library_all_tracks", map[string]any{}, nil)
+	out, err := s.quick(ctx, userID, "library_all_tracks", map[string]any{})
 	if err != nil {
 		return nil, engineFault(err)
 	}
@@ -184,7 +197,7 @@ func (s *Service) Lyrics(ctx context.Context, userID, method, trackPath string, 
 	for k, v := range extra {
 		params[k] = v
 	}
-	out, err := s.Engine.Call(ctx, userID, method, params, nil)
+	out, err := s.quick(ctx, userID, method, params)
 	if err != nil {
 		return nil, engineFault(err)
 	}

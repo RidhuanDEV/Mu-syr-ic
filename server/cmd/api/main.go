@@ -68,6 +68,9 @@ func run() error {
 		close(runnerDone)
 	}
 	defer func() { cancel(); <-runnerDone }()
+	if services.Music.Live != nil {
+		defer services.Music.Live.Close()
+	}
 	var handler http.Handler = server.Router
 	httpServer := &http.Server{Addr: fmt.Sprintf(":%d", c.Port), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	logger.Info("HTTP server listening", "port", c.Port)

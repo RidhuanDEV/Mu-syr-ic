@@ -7,6 +7,14 @@ that user's folders, writes one JSON line to stdin and reads JSON lines from std
   Events:   {"event": "track", "data": {...}}            (download only, one per stage of a track)
   Final:    {"result": ...}  or  {"error": "message"}     (always the last line; exit code 0 or 1)
 
+With --serve the worker stays up for quick requests (everything except downloads), one per line:
+
+  Request:  {"id": 7, "method": "albums", "params": {...}}
+  Answer:   {"id": 7, "result": ...}  or  {"id": 7, "error": "message"}
+
+It ends when stdin closes. One serving worker belongs to one user (the folders come from its environment), so
+users never share a process. Downloads keep their own process: cancelling one is stopping that process.
+
 Paths in requests and results are relative to the user's music folder (forward slashes), so the server never
 handles absolute paths and a client cannot name a file outside its own folder. Cancelling a download is
 stopping the process: partial files stay in .musyric-partial and the next run resumes them.
@@ -116,16 +124,22 @@ def _methods(root: Path) -> Dict[str, Callable[[Dict[str, Any]], Any]]:
     }
 
 
-def run(line: str) -> int:
+def _answer(line: str, allow_download: bool) -> Dict[str, Any]:
+    """Runs one request line; returns {"result": ...} or {"error": ...} (plus the request's id, if any)."""
+    request_id: Any = None
     try:
         if len(line) > sidecar.MAX_LINE:
             raise ValueError("request too large")
         request = json.loads(line)
         if not isinstance(request, dict):
             raise ValueError("request must be an object")
+        request_id = request.get("id")
         root = _music_root()
         root.mkdir(parents=True, exist_ok=True)
-        method = _methods(root).get(request.get("method"))
+        name = request.get("method")
+        if name == "download" and not allow_download:
+            raise ValueError("downloads run in their own process")
+        method = _methods(root).get(name)
         if method is None:
             raise ValueError("unknown method")
         params = request.get("params") or {}
@@ -134,12 +148,27 @@ def run(line: str) -> int:
         result = _relativize(method(params), root)
         if isinstance(result, dict) and "music_dir" in result:
             result = {k: v for k, v in result.items() if k != "music_dir"}
-        sidecar._emit({"result": result})
-        return 0
+        answer: Dict[str, Any] = {"result": result}
     except Exception as err:  # the server shows this text to the user, so keep it short and path-free
         log.warning("request failed: %s", err)
-        sidecar._emit({"error": " ".join(str(err).split())[:300] or type(err).__name__})
-        return 1
+        answer = {"error": " ".join(str(err).split())[:300] or type(err).__name__}
+    if request_id is not None:
+        answer["id"] = request_id
+    return answer
+
+
+def run(line: str) -> int:
+    answer = _answer(line, allow_download=True)
+    sidecar._emit(answer)
+    return 0 if "result" in answer else 1
+
+
+def serve() -> None:
+    """Answers request lines until stdin closes (the server closes it when the user has been idle)."""
+    for raw in sys.stdin:
+        line = raw.strip()
+        if line:
+            sidecar._emit(_answer(line, allow_download=False))
 
 
 def main() -> None:
@@ -148,6 +177,9 @@ def main() -> None:
     sys.stderr.reconfigure(encoding="utf-8")
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     db.init_db()
+    if "--serve" in sys.argv[1:]:
+        serve()
+        return
     sys.exit(run(sys.stdin.readline().strip()))
 
 

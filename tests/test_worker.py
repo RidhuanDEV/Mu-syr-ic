@@ -116,3 +116,18 @@ class WorkerProcessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServeModeTests(unittest.TestCase):
+    def test_answers_carry_the_request_id_and_downloads_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"MUSYRIC_MUSIC_DIR": tmp}):
+            ok = worker._answer('{"id": 7, "method": "settings", "params": {}}', allow_download=False)
+            self.assertEqual(ok["id"], 7)
+            self.assertIn("result", ok)
+            self.assertNotIn("music_dir", ok["result"])
+            refused = worker._answer('{"id": 8, "method": "download", "params": {}}', allow_download=False)
+            self.assertEqual(refused, {"error": "downloads run in their own process", "id": 8})
+            broken = worker._answer("not json", allow_download=False)
+            self.assertNotIn("id", broken)
+            self.assertIn("error", broken)
+

@@ -70,8 +70,16 @@ func New(
 			Pool:    pool,
 			Queries: q,
 		},
-		Music: &music.Service{Queries: mq, Engine: MusicEngine(c)},
+		Music: &music.Service{Queries: mq, Engine: MusicEngine(c), Live: musicLive(c)},
 	}
+}
+
+// musicLive keeps per-user engine processes warm for quick requests; nil (disabled) when MUSIC_LIVE_ENGINES=0.
+func musicLive(c config.Config) *music.LivePool {
+	if c.MusicLiveEngines == 0 {
+		return nil
+	}
+	return &music.LivePool{Engine: MusicEngine(c), MaxProcs: c.MusicLiveEngines}
 }
 
 func days(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }
