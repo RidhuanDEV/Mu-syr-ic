@@ -87,6 +87,7 @@ const en = {
   "err.itunesTimeout": "iTunes took too long to respond. Try again.",
   "err.itunesRateLimit": "iTunes is temporarily limiting requests. Wait a moment and try again.",
   "err.itunesServer": "iTunes returned a temporary server error. Try again.",
+  "err.updateCheckFailed": "Could not check for updates. Check your internet connection and try again.",
 
   "dl.title": "Downloads",
   "dl.cancelAll": "Cancel all",
@@ -257,6 +258,14 @@ const en = {
   "set.q192": "Balanced · ~1.4 MB/min",
   "set.q256": "Best · ~1.9 MB/min",
   "set.qualitySaved": "New downloads use {q} kbps.",
+  "set.updates": "Updates",
+  "set.version": "Installed version: v{v}",
+  "set.checkUpdate": "Check for updates",
+  "set.checkingUpdate": "Checking…",
+  "set.upToDate": "You are on the latest version (v{v}).",
+  "set.updateAvailable": "Version v{v} is available.",
+  "set.downloadUpdate": "Download v{v}",
+  "set.releaseNotes": "View release",
   "set.help": "Help",
   "set.replay": "Replay the walkthrough",
 
@@ -367,6 +376,7 @@ const id: Record<MessageKey, string> = {
   "err.itunesTimeout": "iTunes terlalu lama merespons. Coba lagi.",
   "err.itunesRateLimit": "iTunes sedang membatasi permintaan sementara. Tunggu sebentar lalu coba lagi.",
   "err.itunesServer": "iTunes mengalami gangguan server sementara. Coba lagi.",
+  "err.updateCheckFailed": "Gagal memeriksa pembaruan. Periksa koneksi internet, lalu coba lagi.",
 
   "dl.title": "Unduhan",
   "dl.cancelAll": "Batalkan semua",
@@ -537,6 +547,14 @@ const id: Record<MessageKey, string> = {
   "set.q192": "Seimbang · ~1,4 MB/menit",
   "set.q256": "Terbaik · ~1,9 MB/menit",
   "set.qualitySaved": "Unduhan baru memakai {q} kbps.",
+  "set.updates": "Pembaruan",
+  "set.version": "Versi terpasang: v{v}",
+  "set.checkUpdate": "Periksa pembaruan",
+  "set.checkingUpdate": "Memeriksa…",
+  "set.upToDate": "Anda sudah memakai versi terbaru (v{v}).",
+  "set.updateAvailable": "Versi v{v} tersedia.",
+  "set.downloadUpdate": "Unduh v{v}",
+  "set.releaseNotes": "Lihat rilis",
   "set.help": "Bantuan",
   "set.replay": "Ulangi tur pengenalan",
 
@@ -594,6 +612,7 @@ const ENGINE_MESSAGES: Record<string, MessageKey> = {
   [en["err.itunesTimeout"]]: "err.itunesTimeout",
   [en["err.itunesRateLimit"]]: "err.itunesRateLimit",
   [en["err.itunesServer"]]: "err.itunesServer",
+  [en["err.updateCheckFailed"]]: "err.updateCheckFailed",
 };
 const SEARCH_FAILED_PREFIX = "YouTube search failed: ";
 

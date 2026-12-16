@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
@@ -43,6 +43,12 @@ export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue
   const p = usePlayer();
   const { current, playing, state } = p;
   const waiting = upcoming(state).length;
+  const coverSrc = current?.cover && p.assetsReady ? convertFileSrc(current.cover) : "";
+  const [coverError, setCoverError] = useState(false);
+
+  useEffect(() => {
+    setCoverError(false);
+  }, [coverSrc]);
 
   // A song that fails to load (moved, renamed, deleted) is announced once, with a way forward.
   const failedTitle = p.error ? current?.title : undefined;
@@ -82,8 +88,8 @@ export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue
     <footer className="player" aria-label={t("player.label")} data-tour="player">
       {current ? (
         <Button variant="row" onClick={onNowPlaying} aria-label={t("player.open", { title: current.title })}>
-          {current.cover ? (
-            <img className="player__cover" src={convertFileSrc(current.cover)} alt="" width={52} height={52} />
+          {coverSrc && !coverError ? (
+            <img key={coverSrc} className="player__cover" src={coverSrc} alt="" width={52} height={52} onError={() => setCoverError(true)} />
           ) : (
             <span className="player__cover player__cover--empty" aria-hidden="true"><Icon name="note" size={22} /></span>
           )}

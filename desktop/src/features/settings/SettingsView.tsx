@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button } from "../../components/ui/Button";
@@ -7,7 +9,7 @@ import { useToast } from "../../components/ui/Toast";
 import { useI18n, type Lang, type MessageKey } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
 import { request } from "../../lib/sidecar";
-import { isSettings, type Settings } from "../../lib/types";
+import { isSettings, isUpdateInfo, type Settings, type UpdateInfo } from "../../lib/types";
 
 const QUALITY_HINT: Record<string, MessageKey> = { "128": "set.q128", "192": "set.q192", "256": "set.q256" };
 const LANGUAGES: readonly { value: Lang; label: string }[] = [
@@ -21,7 +23,15 @@ export function SettingsView({ settings, downloadsActive, onReplayTour }: Props)
   const { t, engine, lang, setLang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState("0.1.0");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const notify = useToast();
+
+  useEffect(() => {
+    void getVersion().then(setVersion).catch(() => undefined);
+  }, []);
 
   async function save(change: { music_dir?: string; quality?: string }, okText: string) {
     setBusy(true);
@@ -39,6 +49,24 @@ export function SettingsView({ settings, downloadsActive, onReplayTour }: Props)
   async function chooseFolder() {
     const picked = await open({ directory: true, multiple: false, defaultPath: settings?.music_dir, title: t("set.pickTitle") });
     if (typeof picked === "string") await save({ music_dir: picked }, t("set.folderSaved"));
+  }
+
+  async function checkUpdate() {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const info = await request("check_update", { current_version: version }, isUpdateInfo);
+      setUpdateInfo(info);
+    } catch (err) {
+      setUpdateError(engine(errorText(err)));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  function openRelease(url: string) {
+    void invoke("open_release_url", { url }).catch((err: unknown) =>
+      notify({ message: engine(errorText(err)), tone: "error", key: "update-open" }));
   }
 
   return (
@@ -79,6 +107,34 @@ export function SettingsView({ settings, downloadsActive, onReplayTour }: Props)
             </section>
           </>
         )}
+
+        <section className="settings__group" aria-labelledby="set-updates">
+          <h3 id="set-updates">{t("set.updates")}</h3>
+          <p className="muted">{t("set.version", { v: version })}</p>
+          <div className="settings__row">
+            <Button onClick={() => void checkUpdate()} busy={checkingUpdate}>
+              {checkingUpdate ? t("set.checkingUpdate") : t("set.checkUpdate")}
+            </Button>
+            {updateInfo?.has_update && (
+              <>
+                <Button variant="primary" onClick={() => openRelease(updateInfo.download_url ?? updateInfo.release_url)}>
+                  {t("set.downloadUpdate", { v: updateInfo.latest_version })}
+                </Button>
+                <Button variant="ghost" onClick={() => openRelease(updateInfo.release_url)}>
+                  {t("set.releaseNotes")}
+                </Button>
+              </>
+            )}
+          </div>
+          {updateInfo && (
+            <p className="muted" role="status">
+              {updateInfo.has_update
+                ? t("set.updateAvailable", { v: updateInfo.latest_version })
+                : t("set.upToDate", { v: updateInfo.latest_version })}
+            </p>
+          )}
+          {updateError && <p className="error" role="alert">{updateError}</p>}
+        </section>
 
         <section className="settings__group" aria-labelledby="set-help">
           <h3 id="set-help">{t("set.help")}</h3>

@@ -7,6 +7,7 @@
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
@@ -21,6 +22,7 @@ const MAIN_MIN_WIDTH: f64 = 820.0;
 const MAIN_MIN_HEIGHT: f64 = 560.0;
 const MAIN_DEFAULT_WIDTH: f64 = 1120.0;
 const MAIN_DEFAULT_HEIGHT: f64 = 760.0;
+const ALLOWED_RELEASE_URL_PREFIX: &str = "https://github.com/ilhamdsofyan/Mu-syr-ic/releases";
 
 #[cfg(target_os = "windows")]
 fn apply_window_opacity(window: &WebviewWindow, opacity: f64) {
@@ -364,6 +366,14 @@ fn app_close(window: WebviewWindow, sidecar: State<'_, Sidecar>) -> Result<(), S
 }
 
 #[tauri::command]
+fn open_release_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !url.starts_with(ALLOWED_RELEASE_URL_PREFIX) {
+        return Err("unsupported release url".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn sidecar_send(line: String, sidecar: State<'_, Sidecar>) -> Result<(), String> {
     if line.len() > MAX_REQUEST_BYTES {
         return Err("request too large".into());
@@ -468,7 +478,8 @@ pub fn run() {
             mini_set_opacity,
             mini_exit,
             mini_drag,
-            app_close
+            app_close,
+            open_release_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -767,5 +767,54 @@ class ItunesClientTests(unittest.TestCase):
         ])
 
 
+class UpdateCheckTests(unittest.TestCase):
+    def test_newer_release_returns_update_and_exe_asset(self) -> None:
+        from musyric import service
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/tag/v0.2.0",
+            "assets": [
+                {"name": "app.apk", "browser_download_url": "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/download/v0.2.0/app.apk"},
+                {"name": "Musyric_0.2.0_x64-setup.exe", "browser_download_url": "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/download/v0.2.0/Musyric_0.2.0_x64-setup.exe"},
+            ],
+        }
+        with mock.patch.object(service.requests, "get", return_value=resp):
+            info = service.check_update("0.1.0")
+        self.assertTrue(info["has_update"])
+        self.assertEqual(info["latest_version"], "0.2.0")
+        self.assertEqual(
+            info["download_url"],
+            "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/download/v0.2.0/Musyric_0.2.0_x64-setup.exe",
+        )
+
+    def test_same_or_older_version_has_no_update(self) -> None:
+        from musyric import service
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {
+            "tag_name": "v0.1.0",
+            "html_url": "https://github.com/ilhamdsofyan/Mu-syr-ic/releases/tag/v0.1.0",
+            "assets": [],
+        }
+        with mock.patch.object(service.requests, "get", return_value=resp):
+            info = service.check_update("0.1.0")
+        self.assertFalse(info["has_update"])
+
+    def test_no_releases_404_returns_up_to_date(self) -> None:
+        from musyric import service
+        resp = mock.Mock(status_code=404)
+        with mock.patch.object(service.requests, "get", return_value=resp):
+            info = service.check_update("0.1.0")
+        self.assertFalse(info["has_update"])
+        self.assertIsNone(info["download_url"])
+
+    def test_network_error_raises_update_check_failed(self) -> None:
+        from musyric import service
+        with mock.patch.object(service.requests, "get", side_effect=requests.ConnectionError("offline")):
+            with self.assertRaises(RuntimeError) as err:
+                service.check_update("0.1.0")
+        self.assertEqual(str(err.exception), service.UPDATE_CHECK_FAILED)
+
+
 if __name__ == "__main__":
     unittest.main()

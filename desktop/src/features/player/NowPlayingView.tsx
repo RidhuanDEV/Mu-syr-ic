@@ -278,7 +278,13 @@ function LyricsPane() {
 
 export function NowPlayingView({ onBack }: { onBack: () => void }) {
   const { t } = useI18n();
-  const { current } = usePlayer();
+  const { current, assetsReady } = usePlayer();
+  const coverSrc = current?.cover && assetsReady ? convertFileSrc(current.cover) : "";
+  const [coverError, setCoverError] = useState(false);
+
+  useEffect(() => {
+    setCoverError(false);
+  }, [coverSrc]);
 
   return (
     <main className="np">
@@ -290,9 +296,9 @@ export function NowPlayingView({ onBack }: { onBack: () => void }) {
       ) : (
         <div className="np__layout">
           <section className="np__info" aria-label={t("np.eyebrow")}>
-            {current.cover ? (
-              <img key={current.cover} className="np__cover" src={convertFileSrc(current.cover)} width={420} height={420}
-                alt={t("np.coverAlt", { album: current.album })} fetchPriority="high" />
+            {coverSrc && !coverError ? (
+              <img key={coverSrc} className="np__cover" src={coverSrc} width={420} height={420}
+                alt={t("np.coverAlt", { album: current.album })} fetchPriority="high" onError={() => setCoverError(true)} />
             ) : (
               <span className="np__cover np__cover--empty" aria-hidden="true"><Icon name="note" size={64} /></span>
             )}

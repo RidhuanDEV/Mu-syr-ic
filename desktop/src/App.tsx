@@ -12,7 +12,7 @@ import {
   MINI_COMPACT_WIDTH, MINI_HEIGHT, MiniPlayerView, readMiniOpacity,
 } from "./features/player/MiniPlayerView";
 import { PlayerBar } from "./features/player/PlayerBar";
-import { PlayerProvider } from "./features/player/PlayerProvider";
+import { PlayerProvider, usePlayer } from "./features/player/PlayerProvider";
 import { QueueTray } from "./features/player/QueueTray";
 import { progressKey, SearchView } from "./features/search/SearchView";
 import type { TrackProgress } from "./features/search/TrackRow";
@@ -80,6 +80,7 @@ function summaryToast(s: DownloadSummary, album: string, t: Translate, engine: (
 function Shell() {
   const { t, engine: engineText } = useI18n();
   const notify = useToast();
+  const { markAssetsReady } = usePlayer();
   const [engine, setEngine] = useState<Engine>("starting");
   const [view, setView] = useState<View>("search");
   const [lastTab, setLastTab] = useState<Tab>("search");
@@ -145,8 +146,11 @@ function Shell() {
   }, []);
 
   useEffect(() => {
-    if (settings?.music_dir) setLibraryRefresh((n) => n + 1);
-  }, [settings?.music_dir]);
+    if (settings?.music_dir) {
+      markAssetsReady();
+      setLibraryRefresh((n) => n + 1);
+    }
+  }, [settings?.music_dir, markAssetsReady]);
 
   const openTab = useCallback((tab: Tab) => {
     setView(tab);

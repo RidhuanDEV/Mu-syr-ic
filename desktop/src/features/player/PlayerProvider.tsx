@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { isLibraryTrack, isObject } from "../../lib/types";
 import { currentItem, hasNext, hasPrevious, initialQueue, queueReducer, type LoopMode, type PlayItem, type QueueState } from "./queue";
@@ -7,6 +7,8 @@ type PlayerApi = {
   state: QueueState;
   current: PlayItem | null;
   playing: boolean;
+  assetsReady: boolean;
+  markAssetsReady: () => void;
   canNext: boolean;
   canPrevious: boolean;
   volume: number;
@@ -137,6 +139,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const [state, dispatch] = useReducer(queueReducer, initial.state);
   const [playing, setPlaying] = useState(false);
+  const [assetsReady, setAssetsReady] = useState(false);
+  const markAssetsReady = useCallback(() => setAssetsReady(true), []);
   const [time, setTime] = useState<PlayerTime>({ time: initial.time, duration: 0 });
   const [volume, setVolumeState] = useState(initial.volume);
   const [muted, setMuted] = useState(initial.muted);
@@ -206,20 +210,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Persist immediately on queue/volume/mute changes and right before window closes.
   useEffect(() => {
     lastSaveRef.current = Date.now();
-    writeSavedPlayer(volume, muted, state, audio.currentTime);
+    writeSavedPlayer(volume, muted, state, pendingSeekRef.current ?? audio.currentTime);
   }, [volume, muted, state, audio]);
 
   useEffect(() => {
     const onUnload = () => {
       const { volume: v, muted: m, state: s } = latestRef.current;
-      writeSavedPlayer(v, m, s, audio.currentTime);
+      writeSavedPlayer(v, m, s, pendingSeekRef.current ?? audio.currentTime);
     };
     window.addEventListener("beforeunload", onUnload);
     return () => window.removeEventListener("beforeunload", onUnload);
   }, [audio]);
 
-  // Load the current song whenever the queue asks for a (re)load.
+  // Load the current song whenever the queue asks for a (re)load, once the asset protocol allows the music dir.
   useEffect(() => {
+    if (!assetsReady) return;
     const isInitialRestore = initialMountRef.current;
     initialMountRef.current = false;
     setError(false);
@@ -242,7 +247,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     // Only a new load token means "load now" (the same song can be reloaded, e.g. "repeat one");
     // play/pause changes without a reload are handled by the next effect.
-  }, [state.loadToken]);
+  }, [state.loadToken, assetsReady]);
 
   useEffect(() => {
     if (!current || !audio.getAttribute("src")) return;
@@ -270,7 +275,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "previous" });
     };
     return {
-      state, current, playing, volume, muted, error,
+      state, current, playing, assetsReady, markAssetsReady, volume, muted, error,
       getTime: () => audio.currentTime,
       canNext: hasNext(state),
       canPrevious: current !== null,
@@ -305,7 +310,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       clearUpcoming: () => dispatch({ type: "clearUpcoming" }),
       clear: () => dispatch({ type: "clear" }),
     };
-  }, [state, current, playing, volume, muted, error, audio]);
+  }, [state, current, playing, assetsReady, markAssetsReady, volume, muted, error, audio]);
 
   // Windows media keys and the system media overlay.
   useEffect(() => {
@@ -314,7 +319,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     session.metadata = current
       ? new MediaMetadata({
         title: current.title, artist: current.artist, album: current.album,
-        artwork: current.cover ? [{ src: convertFileSrc(current.cover), sizes: "600x600", type: "image/jpeg" }] : [],
+        artwork: assetsReady && current.cover ? [{ src: convertFileSrc(current.cover), sizes: "600x600", type: "image/jpeg" }] : [],
       })
       : null;
     session.playbackState = current ? (playing ? "playing" : "paused") : "none";
@@ -334,7 +339,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => {
       for (const [action] of handlers) session.setActionHandler(action, null);
     };
-  }, [current, playing, api]);
+  }, [current, playing, assetsReady, api]);
 
   return (
     <PlayerContext.Provider value={api}>

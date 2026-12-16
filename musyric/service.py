@@ -4,7 +4,9 @@ import re
 import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol
+from typing import Any, Dict, List, Optional, Protocol, Tuple
+
+import requests
 
 from . import config, db, utils
 from .itunes_client import AlbumInfo, TrackInfo, download_cover_art, get_artist_albums, get_tracks
@@ -425,3 +427,88 @@ def refetch_lyrics(raw_path: str) -> Dict[str, Optional[str]]:
             except Exception:
                 pass
     return read_lyrics(str(path))
+
+
+GITHUB_REPO = "ilhamdsofyan/Mu-syr-ic"
+GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
+UPDATE_CHECK_FAILED = "Could not check for updates. Check your internet connection and try again."
+
+
+def _parse_version(raw: str) -> Tuple[int, ...]:
+    cleaned = raw.strip().lstrip("vV").split("-", 1)[0].split("+", 1)[0]
+    if not cleaned:
+        return ()
+    parts = cleaned.split(".")
+    try:
+        return tuple(int(p) for p in parts)
+    except ValueError:
+        return ()
+
+
+def check_update(current_version: str) -> Dict[str, Any]:
+    """Opt-in check against GitHub latest release without downloading or forcing installation."""
+    try:
+        resp = requests.get(
+            GITHUB_RELEASES_API,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"Mu(syr)ic/{current_version}",
+            },
+            timeout=(4, 8),
+        )
+    except requests.RequestException as err:
+        raise RuntimeError(UPDATE_CHECK_FAILED) from err
+
+    if resp.status_code == 404:
+        return {
+            "current_version": current_version,
+            "latest_version": current_version,
+            "has_update": False,
+            "release_url": GITHUB_RELEASES_PAGE,
+            "download_url": None,
+        }
+    if resp.status_code != 200:
+        raise RuntimeError(UPDATE_CHECK_FAILED)
+
+    try:
+        data = resp.json()
+    except ValueError as err:
+        raise RuntimeError(UPDATE_CHECK_FAILED) from err
+    if not isinstance(data, dict):
+        raise RuntimeError(UPDATE_CHECK_FAILED)
+
+    tag = str(data.get("tag_name") or "").strip()
+    latest = tag.lstrip("vV") or current_version
+
+    cur_v = _parse_version(current_version)
+    lat_v = _parse_version(latest)
+    has_update = False
+    if cur_v and lat_v:
+        width = max(len(cur_v), len(lat_v))
+        cur_padded = cur_v + (0,) * (width - len(cur_v))
+        lat_padded = lat_v + (0,) * (width - len(lat_v))
+        has_update = lat_padded > cur_padded
+
+    raw_release_url = data.get("html_url")
+    release_url = raw_release_url if isinstance(raw_release_url, str) and raw_release_url.startswith(GITHUB_RELEASES_PAGE) else GITHUB_RELEASES_PAGE
+
+    download_url: Optional[str] = None
+    assets = data.get("assets")
+    if isinstance(assets, list):
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            name = str(asset.get("name") or "")
+            browser_url = asset.get("browser_download_url")
+            if name.lower().endswith(".exe") and isinstance(browser_url, str) and browser_url.startswith(GITHUB_RELEASES_PAGE):
+                download_url = browser_url
+                break
+
+    return {
+        "current_version": current_version,
+        "latest_version": latest,
+        "has_update": has_update,
+        "release_url": release_url,
+        "download_url": download_url,
+    }

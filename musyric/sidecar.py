@@ -286,6 +286,7 @@ METHODS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
     "save_lyrics": lambda p: service.save_lyrics(_require_str(p, "path", max_len=1000), _require_str(p, "text", max_len=60_000)),
     "save_lyrics_offset": lambda p: service.save_lyrics_offset(_require_str(p, "path", max_len=1000), _require_int(p, "offset_ms")),
     "refetch_lyrics": lambda p: service.refetch_lyrics(_require_str(p, "path", max_len=1000)),
+    "check_update": lambda p: service.check_update(_require_str(p, "current_version", max_len=40)),
 }
 
 
