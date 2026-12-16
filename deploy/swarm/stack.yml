@@ -1,0 +1,81 @@
+# Musyric on a single Docker Swarm node, behind the Traefik already running on the host.
+# Deployed by deploy.sh (never by hand with secrets on the command line). Values come from /opt/musyric/.env.
+services:
+  api:
+    image: ${MUSYRIC_IMAGE:?}
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      DB_PROVIDER: postgresql
+      DATABASE_URL: ${DATABASE_URL:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_ISSUER: musyric
+      JWT_AUDIENCE: musyric-app
+      # The apps call the API through Tauri's native HTTP client, so browser CORS is not used.
+      CORS_ORIGINS: http://tauri.localhost
+      TRUST_PROXY_HOPS: "1"
+      REFRESH_COOKIE_SECURE: "true"
+      DOCS_ENABLED: "false"
+      UPLOAD_ENABLED: "false"
+      REGISTRATION_ENABLED: "false"
+      MUSIC_WORKER_CONCURRENCY: "2"
+    volumes:
+      - music_data:/data
+    networks: [internal, edge]
+    deploy:
+      replicas: 1
+      update_config: { order: stop-first, failure_action: rollback, monitor: 30s }
+      rollback_config: { order: stop-first }
+      restart_policy: { condition: any, delay: 5s }
+      resources:
+        limits: { memory: 1024M, cpus: "1.5" }
+      labels:
+        traefik.enable: "true"
+        traefik.swarm.network: ${EDGE_NETWORK:?}
+        traefik.http.routers.musyric.rule: Host(`${MUSYRIC_HOST:?}`)
+        traefik.http.routers.musyric.entrypoints: websecure
+        traefik.http.routers.musyric.tls.certresolver: ${CERT_RESOLVER:-le}
+        traefik.http.routers.musyric.middlewares: musyric-headers
+        traefik.http.middlewares.musyric-headers.headers.stsSeconds: "31536000"
+        traefik.http.middlewares.musyric-headers.headers.contentTypeNosniff: "true"
+        traefik.http.services.musyric.loadbalancer.server.port: "8080"
+        traefik.http.services.musyric.loadbalancer.healthcheck.path: /ready
+        traefik.http.services.musyric.loadbalancer.healthcheck.interval: 15s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  postgres:
+    image: postgres:18-alpine
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=20", "-c", "work_mem=4MB"]
+    environment:
+      POSTGRES_USER: musyric
+      POSTGRES_DB: musyric
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U musyric -d musyric"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    deploy:
+      replicas: 1
+      resources:
+        limits: { memory: 192M }
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  music_data:
+  postgres_data:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:?}
