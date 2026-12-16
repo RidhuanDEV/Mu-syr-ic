@@ -62,7 +62,7 @@ function formatOffset(ms: number): string {
 function SyncedLyrics({ source, path, onSaveOffset, savingOffset, actions }: {
   source: string;
   path: string;
-  onSaveOffset: (totalMs: number) => Promise<void>;
+  onSaveOffset?: (totalMs: number) => Promise<void>;
   savingOffset: boolean;
   actions: ReactNode;
 }) {
@@ -120,6 +120,7 @@ function SyncedLyrics({ source, path, onSaveOffset, savingOffset, actions }: {
   const pauseFollow = () => { pausedUntil.current = Date.now() + MANUAL_SCROLL_PAUSE_MS; };
   const fileOffsetMs = Math.round(fileOffset * 1000);
   const save = () => {
+    if (!onSaveOffset) return;
     void onSaveOffset(fileOffsetMs + offsetMs).then(() => setOffsetMs(0)).catch(() => undefined);
   };
 
@@ -144,7 +145,7 @@ function SyncedLyrics({ source, path, onSaveOffset, savingOffset, actions }: {
         {offsetMs !== 0 && (
           <>
             <Button variant="ghost" onClick={() => setOffsetMs(0)}>{t("np.syncReset")}</Button>
-            <Button variant="ghost" busy={savingOffset} onClick={save}>{t("np.syncSave")}</Button>
+            {onSaveOffset && <Button variant="ghost" busy={savingOffset} onClick={save}>{t("np.syncSave")}</Button>}
           </>
         )}
         <span className="muted np-sync__hint">{t("np.syncHint")}</span>
@@ -169,7 +170,7 @@ function SyncedLyrics({ source, path, onSaveOffset, savingOffset, actions }: {
   );
 }
 
-function LyricsPane() {
+function LyricsPane({ offline }: { offline: boolean }) {
   const { t, engine } = useI18n();
   const notify = useToast();
   const { current } = usePlayer();
@@ -243,7 +244,7 @@ function LyricsPane() {
     }
   }
 
-  const actions = (
+  const actions = offline ? null : (
     <span className="np-actions">
       <input ref={fileRef} type="file" accept=".lrc,.txt,text/plain" hidden onChange={(e) => void onPickFile(e)} />
       <Button variant="ghost" busy={busy === "refetch"} disabled={busy !== null} onClick={() => void onRefetch()}>
@@ -262,7 +263,7 @@ function LyricsPane() {
       <SyncedLyrics
         source={load.data.synced}
         path={path}
-        onSaveOffset={onSaveOffset}
+        onSaveOffset={offline ? undefined : onSaveOffset}
         savingOffset={busy === "save"}
         actions={actions}
       />
@@ -287,10 +288,11 @@ function LyricsPane() {
   );
 }
 
-export function NowPlayingView({ onBack, queueExpanded = false, onQueue }: {
+export function NowPlayingView({ onBack, queueExpanded = false, onQueue, offline = false }: {
   onBack: () => void;
   queueExpanded?: boolean;
   onQueue?: () => void;
+  offline?: boolean;
 }) {
   const { t } = useI18n();
   const { current, assetsReady, state } = usePlayer();
@@ -334,7 +336,7 @@ export function NowPlayingView({ onBack, queueExpanded = false, onQueue }: {
             </div>
           </section>
           <section className="np__lyrics" aria-label={t("np.lyrics")}>
-            <LyricsPane key={current.path} />
+            <LyricsPane key={current.path} offline={offline} />
           </section>
         </div>
       )}

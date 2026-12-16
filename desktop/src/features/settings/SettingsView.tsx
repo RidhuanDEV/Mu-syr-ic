@@ -9,7 +9,7 @@ import { useToast } from "../../components/ui/Toast";
 import { useI18n, type Lang, type MessageKey } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
 import { request, SERVER_MODE } from "../../lib/engine";
-import { logout, sessionStatus, syncLibrary, type Session } from "../../lib/remote";
+import { logout, sessionStatus, setOfflineMode, syncLibrary, type Session } from "../../lib/remote";
 import { isSettings, isUpdateInfo, type Settings, type UpdateInfo } from "../../lib/types";
 
 const QUALITY_HINT: Record<string, MessageKey> = { "128": "set.q128", "192": "set.q192", "256": "set.q256" };
@@ -18,9 +18,9 @@ const LANGUAGES: readonly { value: Lang; label: string }[] = [
   { value: "en", label: "English" },
 ];
 
-type Props = { settings: Settings | null; downloadsActive: boolean; onReplayTour: () => void };
+type Props = { settings: Settings | null; downloadsActive: boolean; onReplayTour: () => void; offline?: boolean };
 
-export function SettingsView({ settings, downloadsActive, onReplayTour }: Props) {
+export function SettingsView({ settings, downloadsActive, onReplayTour, offline = false }: Props) {
   const { t, engine, lang, setLang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export function SettingsView({ settings, downloadsActive, onReplayTour }: Props)
         </section>
 
         {SERVER_MODE ? (
-          <AccountSection />
+          <AccountSection offline={offline} />
         ) : !settings ? (
           <p className="muted">{t("set.loading")}</p>
         ) : (
@@ -142,20 +142,22 @@ export function SettingsView({ settings, downloadsActive, onReplayTour }: Props)
         </section>
         )}
 
+        {!offline && (
         <section className="settings__group" aria-labelledby="set-help">
           <h3 id="set-help">{t("set.help")}</h3>
           <div className="settings__row">
             <Button onClick={onReplayTour}>{t("set.replay")}</Button>
           </div>
         </section>
+        )}
       </div>
       {error && <p className="error settings-stack__error" role="alert">{error}</p>}
     </main>
   );
 }
 
-// Server mode: who is signed in, a manual library sync, and sign-out (the folder and quality live on the server).
-function AccountSection() {
+// Server mode: who is signed in, a manual library sync, offline mode toggle, and sign-out.
+function AccountSection({ offline }: { offline: boolean }) {
   const { t, engine } = useI18n();
   const notify = useToast();
   const [session, setSession] = useState<Session | null>(null);
@@ -163,7 +165,7 @@ function AccountSection() {
 
   useEffect(() => {
     sessionStatus().then(setSession).catch(() => setSession(null));
-  }, []);
+  }, [offline]);
 
   async function run(kind: "sync" | "signout") {
     setBusy(kind);
@@ -185,11 +187,25 @@ function AccountSection() {
   return (
     <section className="settings__group" aria-labelledby="set-account">
       <h3 id="set-account">{t("set.account")}</h3>
-      {session && <p className="muted">{t("set.accountHelp", { server: session.server ?? "", email: session.email ?? "" })}</p>}
-      <div className="settings__row">
-        <Button onClick={() => void run("sync")} busy={busy === "sync"} disabled={busy !== null}>{t("set.syncNow")}</Button>
-        <Button variant="ghost" onClick={() => void run("signout")} busy={busy === "signout"} disabled={busy !== null}>{t("set.signOut")}</Button>
-      </div>
+      {offline ? (
+        <>
+          <p className="muted">{t("set.offlineHelp")}</p>
+          <div className="settings__row">
+            <Button variant="primary" onClick={() => setOfflineMode(false)}>
+              {session?.logged_in ? t("set.reconnectOnline") : t("set.goOnline")}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          {session && <p className="muted">{t("set.accountHelp", { server: session.server ?? "", email: session.email ?? "" })}</p>}
+          <div className="settings__row">
+            <Button onClick={() => void run("sync")} busy={busy === "sync"} disabled={busy !== null}>{t("set.syncNow")}</Button>
+            <Button onClick={() => setOfflineMode(true)} disabled={busy !== null}>{t("set.enterOffline")}</Button>
+            <Button variant="ghost" onClick={() => void run("signout")} busy={busy === "signout"} disabled={busy !== null}>{t("set.signOut")}</Button>
+          </div>
+        </>
+      )}
     </section>
   );
 }

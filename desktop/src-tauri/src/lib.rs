@@ -63,6 +63,7 @@ pub fn run() {
         remote::remote_sync,
         remote::remote_read_lyrics,
         remote::remote_local_files,
+        remote::remote_scan_local,
         itunes::itunes_fetch,
         window::mini_enter,
         window::mini_resize,
@@ -83,6 +84,7 @@ pub fn run() {
         remote::remote_sync,
         remote::remote_read_lyrics,
         remote::remote_local_files,
+        remote::remote_scan_local,
         itunes::itunes_fetch
     ]);
 

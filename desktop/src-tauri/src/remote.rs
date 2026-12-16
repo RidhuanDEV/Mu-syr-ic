@@ -566,6 +566,122 @@ pub async fn remote_local_files(
         .collect())
 }
 
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct LocalScanTrack {
+    path: String,
+    artist: String,
+    album: String,
+    disc: i64,
+    track: i64,
+    title: String,
+    cover: Option<String>,
+    has_lyrics: bool,
+}
+
+/// Parses "01 - Title" or "2-03 - Title" (the layout written by the Musyric engine) into (disc, track, title).
+fn parse_track_filename(stem: &str) -> (i64, i64, String) {
+    if let Some((prefix, rest)) = stem.split_once(" - ") {
+        let title = rest.trim();
+        if !title.is_empty() {
+            if let Some((d, t)) = prefix.split_once('-') {
+                if let (Ok(disc), Ok(track)) = (d.trim().parse::<i64>(), t.trim().parse::<i64>()) {
+                    if disc > 0 && track > 0 {
+                        return (disc, track, title.to_string());
+                    }
+                }
+            } else if let Ok(track) = prefix.trim().parse::<i64>() {
+                if track > 0 {
+                    return (1, track, title.to_string());
+                }
+            }
+        }
+    }
+    (1, 0, stem.trim().to_string())
+}
+
+fn scan_local_dir(music_dir: &Path) -> Vec<LocalScanTrack> {
+    let mut out = Vec::new();
+    let Ok(artists) = std::fs::read_dir(music_dir) else {
+        return out;
+    };
+    for artist_entry in artists.flatten() {
+        let Ok(ft) = artist_entry.file_type() else { continue };
+        if !ft.is_dir() {
+            continue;
+        }
+        let artist = artist_entry.file_name().to_string_lossy().into_owned();
+        let Ok(albums) = std::fs::read_dir(artist_entry.path()) else {
+            continue;
+        };
+        for album_entry in albums.flatten() {
+            let Ok(aft) = album_entry.file_type() else { continue };
+            if !aft.is_dir() {
+                continue;
+            }
+            let album = album_entry.file_name().to_string_lossy().into_owned();
+            let album_dir = album_entry.path();
+            let cover_rel = ["cover.jpg", "cover.jpeg", "cover.png"]
+                .iter()
+                .find(|name| album_dir.join(name).is_file())
+                .map(|name| format!("{artist}/{album}/{name}"));
+
+            let Ok(files) = std::fs::read_dir(&album_dir) else {
+                continue;
+            };
+            for file_entry in files.flatten() {
+                let Ok(fft) = file_entry.file_type() else { continue };
+                if !fft.is_file() {
+                    continue;
+                }
+                let path = file_entry.path();
+                let is_m4a = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("m4a"));
+                if !is_m4a {
+                    continue;
+                }
+                let file_name = file_entry.file_name().to_string_lossy().into_owned();
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&file_name);
+                let (disc, track, title) = parse_track_filename(stem);
+                let has_lyrics = path.with_extension("lrc").is_file();
+                out.push(LocalScanTrack {
+                    path: format!("{artist}/{album}/{file_name}"),
+                    artist: artist.clone(),
+                    album: album.clone(),
+                    disc,
+                    track,
+                    title,
+                    cover: cover_rel.clone(),
+                    has_lyrics,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        a.artist
+            .to_lowercase()
+            .cmp(&b.artist.to_lowercase())
+            .then_with(|| a.album.to_lowercase().cmp(&b.album.to_lowercase()))
+            .then_with(|| a.disc.cmp(&b.disc))
+            .then_with(|| a.track.cmp(&b.track))
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    out
+}
+
+/// Scans the app's local music directory directly so offline playback works even if the metadata cache is empty.
+#[tauri::command]
+pub async fn remote_scan_local(remote: State<'_, Remote>) -> Result<Vec<LocalScanTrack>, String> {
+    let dir = remote.music_dir.clone();
+    tokio::task::spawn_blocking(move || scan_local_dir(&dir))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,5 +753,45 @@ mod tests {
             "A%20B/01%20-%20Don%27t.m4a"
         );
         assert_eq!(url_encode("x&path=y#z"), "x%26path%3Dy%23z");
+    }
+
+    #[test]
+    fn parses_track_filenames() {
+        assert_eq!(
+            parse_track_filename("01 - 15 Step"),
+            (1, 1, "15 Step".into())
+        );
+        assert_eq!(
+            parse_track_filename("2-04 - Weird Fishes"),
+            (2, 4, "Weird Fishes".into())
+        );
+        assert_eq!(
+            parse_track_filename("Untitled Song"),
+            (1, 0, "Untitled Song".into())
+        );
+    }
+
+    #[test]
+    fn scans_local_music_dir() {
+        let base = std::env::temp_dir().join(format!("musyric-scan-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let album_dir = base.join("Radiohead").join("In Rainbows");
+        std::fs::create_dir_all(&album_dir).unwrap();
+        std::fs::write(album_dir.join("cover.jpg"), b"jpg").unwrap();
+        std::fs::write(album_dir.join("01 - 15 Step.m4a"), b"m4a").unwrap();
+        std::fs::write(album_dir.join("01 - 15 Step.lrc"), b"[00:00.00]hi").unwrap();
+        std::fs::write(album_dir.join("02 - Nude.m4a.part"), b"partial").unwrap();
+
+        let found = scan_local_dir(&base);
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].artist, "Radiohead");
+        assert_eq!(found[0].album, "In Rainbows");
+        assert_eq!(found[0].disc, 1);
+        assert_eq!(found[0].track, 1);
+        assert_eq!(found[0].title, "15 Step");
+        assert_eq!(found[0].cover.as_deref(), Some("Radiohead/In Rainbows/cover.jpg"));
+        assert!(found[0].has_lyrics);
     }
 }

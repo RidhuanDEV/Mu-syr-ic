@@ -4,31 +4,61 @@ import { TextField } from "../../components/ui/TextField";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { DEFAULT_SERVER, login, onSessionExpired, register, sessionStatus, type Session } from "../../lib/remote";
+import {
+  DEFAULT_SERVER, isOfflineMode, login, onOfflineModeChange, onSessionExpired, register,
+  sessionStatus, setOfflineMode, type Session,
+} from "../../lib/remote";
 
-// Server mode only: shows the sign-in form until the Rust side holds a session, and again when it expires.
+// Server mode only: shows the sign-in form until the Rust side holds a session, unless the user enters offline mode.
 // The password goes straight to Rust (remote_login) and is never stored; Rust keeps the refresh token.
 
-type Gate = { state: "checking" } | { state: "signedOut"; session: Session | null } | { state: "signedIn" };
+type Gate =
+  | { state: "checking" }
+  | { state: "signedOut"; session: Session | null }
+  | { state: "signedIn" }
+  | { state: "offline" };
 
 export function ServerGate({ children }: { children: ReactNode }) {
-  const [gate, setGate] = useState<Gate>({ state: "checking" });
+  const [gate, setGate] = useState<Gate>(() => (isOfflineMode() ? { state: "offline" } : { state: "checking" }));
 
   useEffect(() => {
     let alive = true;
-    sessionStatus()
-      .then((session) => alive && setGate(session.logged_in ? { state: "signedIn" } : { state: "signedOut", session }))
-      .catch(() => alive && setGate({ state: "signedOut", session: null }));
-    const stop = onSessionExpired(() => setGate({ state: "signedOut", session: null }));
+    const checkSession = () => {
+      sessionStatus()
+        .then((session) => alive && setGate(session.logged_in ? { state: "signedIn" } : { state: "signedOut", session }))
+        .catch(() => alive && setGate({ state: "signedOut", session: null }));
+    };
+    if (!isOfflineMode()) checkSession();
+    const stopExpired = onSessionExpired(() => {
+      if (!isOfflineMode()) setGate({ state: "signedOut", session: null });
+    });
+    const stopOffline = onOfflineModeChange((offline) => {
+      if (!alive) return;
+      if (offline) {
+        setGate({ state: "offline" });
+      } else {
+        checkSession();
+      }
+    });
     return () => {
       alive = false;
-      stop();
+      stopExpired();
+      stopOffline();
     };
   }, []);
 
-  if (gate.state === "signedIn") return <>{children}</>;
+  if (gate.state === "signedIn" || gate.state === "offline") return <>{children}</>;
   if (gate.state === "checking") return <CheckingView />;
-  return <LoginView lastSession={gate.session} onSignedIn={() => setGate({ state: "signedIn" })} />;
+  return (
+    <LoginView
+      lastSession={gate.session}
+      onSignedIn={() => setGate({ state: "signedIn" })}
+      onOffline={() => {
+        setOfflineMode(true);
+        setGate({ state: "offline" });
+      }}
+    />
+  );
 }
 
 function CheckingView() {
@@ -38,7 +68,11 @@ function CheckingView() {
 
 type Mode = "signIn" | "signUp";
 
-function LoginView({ lastSession, onSignedIn }: { lastSession: Session | null; onSignedIn: () => void }) {
+function LoginView({ lastSession, onSignedIn, onOffline }: {
+  lastSession: Session | null;
+  onSignedIn: () => void;
+  onOffline: () => void;
+}) {
   const { t, engine } = useI18n();
   const [mode, setMode] = useState<Mode>("signIn");
   const [server, setServer] = useState(lastSession?.server ?? DEFAULT_SERVER);
@@ -92,6 +126,10 @@ function LoginView({ lastSession, onSignedIn }: { lastSession: Session | null; o
         {error && <p className="error" role="alert">{error}</p>}
         <Button type="submit" variant="primary" busy={busy}>{signUp ? t("login.signUpSubmit") : t("login.submit")}</Button>
         {!signUp && <p className="muted login__hint">{t("login.noAccount")}</p>}
+        <div className="login__offline">
+          <Button type="button" disabled={busy} onClick={onOffline}>{t("login.offlineButton")}</Button>
+          <p className="muted login__hint">{t("login.offlineHint")}</p>
+        </div>
       </form>
     </main>
   );

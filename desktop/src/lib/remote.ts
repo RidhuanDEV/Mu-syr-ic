@@ -22,8 +22,40 @@ const isSyncResult = (v: unknown): v is { downloaded: string[]; failed: string[]
 
 // Errors from Rust that need their own handling; the texts match en["err.offline"] and en["err.sessionExpired"].
 export const OFFLINE_MESSAGE = "You are offline. Downloaded songs still play.";
+export const OFFLINE_MODE_BLOCKED = "Offline mode is active. Sign in to use server features.";
 export const SESSION_EXPIRED_MESSAGE = "Your session ended. Sign in again.";
 export const ITUNES_BUSY_MESSAGE = "iTunes allows 20 searches a minute. Wait a moment and try again.";
+
+const OFFLINE_MODE_STORAGE_KEY = "musyric.offlineMode";
+function readInitialOfflineMode(): boolean {
+  try {
+    return window.localStorage.getItem(OFFLINE_MODE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+let offlineMode = readInitialOfflineMode();
+const offlineWatchers = new Set<(offline: boolean) => void>();
+
+export const isOfflineMode = (): boolean => offlineMode;
+
+export function setOfflineMode(next: boolean): void {
+  if (offlineMode === next) return;
+  offlineMode = next;
+  try {
+    if (next) window.localStorage.setItem(OFFLINE_MODE_STORAGE_KEY, "1");
+    else window.localStorage.removeItem(OFFLINE_MODE_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  if (next) stopPolling();
+  offlineWatchers.forEach((watch) => watch(next));
+}
+
+export function onOfflineModeChange(watch: (offline: boolean) => void): () => void {
+  offlineWatchers.add(watch);
+  return () => offlineWatchers.delete(watch);
+}
 
 const sessionWatchers = new Set<() => void>();
 export function onSessionExpired(watch: () => void): () => void {
@@ -61,6 +93,7 @@ export async function login(server: string, email: string, password: string): Pr
   const value = await call("remote_login", { server, email, password });
   if (!isSession(value)) throw new Error("Unexpected answer from the app.");
   musicDir = value.music_dir;
+  setOfflineMode(false);
   return value;
 }
 
@@ -69,6 +102,7 @@ export async function register(server: string, email: string, password: string, 
   const value = await call("remote_register", { server, email, password, inviteCode });
   if (!isSession(value)) throw new Error("Unexpected answer from the app.");
   musicDir = value.music_dir;
+  setOfflineMode(false);
   return value;
 }
 
@@ -77,10 +111,12 @@ export const DEFAULT_SERVER: string = import.meta.env.VITE_MUSYRIC_SERVER ?? "";
 
 export async function logout(): Promise<void> {
   stopPolling();
+  setOfflineMode(false);
   await call("remote_logout", {});
 }
 
 async function api(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<unknown> {
+  if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
   const response = await call("remote_api", { method, path, body: body ?? null });
   if (!isApiResponse(response)) throw new Error("Unexpected answer from the app.");
   if (response.status >= 200 && response.status < 300) return isObject(response.body) ? response.body.data : null;
@@ -124,6 +160,7 @@ function filesOf(song: LibrarySong): string[] {
 
 /** Fetches the server's library and copies missing files to this device. Concurrent calls share one run. */
 export function syncLibrary(): Promise<void> {
+  if (offlineMode) return Promise.reject(new Error(OFFLINE_MODE_BLOCKED));
   syncing ??= (async () => {
     try {
       const list = await api("GET", "/api/music/library");
@@ -147,18 +184,84 @@ async function refreshLyricsFile(path: string): Promise<void> {
   await call("remote_sync", { files: [lyricsFile(toRelative(path))], force: true });
 }
 
+type ScannedTrack = {
+  path: string;
+  artist: string;
+  album: string;
+  disc: number;
+  track: number;
+  title: string;
+  cover: string | null;
+  has_lyrics: boolean;
+};
+
+const isScannedTrack = (v: unknown): v is ScannedTrack =>
+  isObject(v) && isStr(v.path) && isStr(v.artist) && isStr(v.album) &&
+  isInt(v.disc) && isInt(v.track) && isStr(v.title) &&
+  (v.cover === null || isStr(v.cover)) && typeof v.has_lyrics === "boolean";
+
+/** Stable negative collection_id for tracks discovered directly from disk without a cached iTunes id. */
+function localAlbumId(artist: string, album: string): number {
+  const key = `${artist.toLowerCase()}\0${album.toLowerCase()}`;
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return -((h >>> 0) % 1_000_000_000) - 1;
+}
+
 async function localSongs(): Promise<LibrarySong[]> {
-  if (serverLibrary.length === 0) return [];
-  const present = await call("remote_local_files", { files: serverLibrary.flatMap(filesOf) });
-  const onDevice = new Set(listOf(isStr)(present) ? present : []);
-  return serverLibrary
-    .filter((song) => onDevice.has(song.path))
-    .map((song) => ({
-      ...song,
-      path: toLocal(song.path),
-      cover: song.cover && onDevice.has(song.cover) ? toLocal(song.cover) : null,
-      has_lyrics: song.has_lyrics && onDevice.has(lyricsFile(song.path)),
-    }));
+  const result: LibrarySong[] = [];
+  const seenRel = new Set<string>();
+  const albumIds = new Map<string, number>();
+
+  if (serverLibrary.length > 0) {
+    const present = await call("remote_local_files", { files: serverLibrary.flatMap(filesOf) });
+    const onDevice = new Set(listOf(isStr)(present) ? present : []);
+    for (const song of serverLibrary) {
+      if (!onDevice.has(song.path)) continue;
+      seenRel.add(song.path);
+      albumIds.set(`${song.artist.toLowerCase()}\0${song.album.toLowerCase()}`, song.collection_id);
+      result.push({
+        ...song,
+        path: toLocal(song.path),
+        cover: song.cover && onDevice.has(song.cover) ? toLocal(song.cover) : null,
+        has_lyrics: song.has_lyrics && onDevice.has(lyricsFile(song.path)),
+      });
+    }
+  }
+
+  // Fallback / supplement: scan local music_dir directly so offline mode works even if web cache was cleared.
+  try {
+    const scanned = await call("remote_scan_local", {});
+    if (listOf(isScannedTrack)(scanned)) {
+      for (const item of scanned) {
+        if (seenRel.has(item.path)) continue;
+        seenRel.add(item.path);
+        const key = `${item.artist.toLowerCase()}\0${item.album.toLowerCase()}`;
+        const collection_id = albumIds.get(key) ?? localAlbumId(item.artist, item.album);
+        albumIds.set(key, collection_id);
+        result.push({
+          collection_id,
+          artist: item.artist,
+          album: item.album,
+          year: null,
+          disc: item.disc,
+          track: item.track,
+          title: item.title,
+          path: toLocal(item.path),
+          cover: item.cover ? toLocal(item.cover) : null,
+          has_lyrics: item.has_lyrics,
+          duration: null,
+        });
+      }
+    }
+  } catch {
+    // ignore scan errors if unsupported
+  }
+
+  return result;
 }
 
 async function history(songs?: LibrarySong[]): Promise<unknown[]> {
@@ -180,6 +283,7 @@ async function readLyrics(path: string): Promise<Lyrics> {
   const rel = toRelative(path);
   const text = await call("remote_read_lyrics", { path: rel });
   if (isStr(text) && text.trim()) return LRC_TIMESTAMP.test(text) ? { synced: text, plain: null } : { synced: null, plain: text };
+  if (offlineMode) return { synced: null, plain: null };
   try {
     const fromServer = await api("GET", `/api/music/lyrics?path=${encodeURIComponent(rel)}`);
     if (isLyrics(fromServer)) return fromServer;
@@ -257,6 +361,7 @@ async function absorb(job: ServerJob): Promise<void> {
 }
 
 async function poll(): Promise<void> {
+  if (offlineMode) return;
   try {
     const list = await api("GET", "/api/music/downloads");
     if (listOf(isServerJob)(list)) {
@@ -266,11 +371,11 @@ async function poll(): Promise<void> {
   } catch {
     // offline for a moment: try again on the next tick
   }
-  pollTimer = active() ? window.setTimeout(() => void poll(), POLL_MS) : undefined;
+  pollTimer = !offlineMode && active() ? window.setTimeout(() => void poll(), POLL_MS) : undefined;
 }
 
 function startPolling(): void {
-  if (pollTimer === undefined) pollTimer = window.setTimeout(() => void poll(), 0);
+  if (!offlineMode && pollTimer === undefined) pollTimer = window.setTimeout(() => void poll(), 0);
 }
 function stopPolling(): void {
   window.clearTimeout(pollTimer);
@@ -292,6 +397,7 @@ const MAX_ITUNES_ROUNDS = 8;
 const trackAnswers = new Map<number, ItunesAnswers>();
 
 async function withItunes(ask: (answers: ItunesAnswers) => Promise<unknown>): Promise<{ value: unknown; answers: ItunesAnswers }> {
+  if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
   const answers: ItunesAnswers = {};
   for (let round = 0; round < MAX_ITUNES_ROUNDS; round++) {
     const value = await ask(answers);
@@ -318,25 +424,30 @@ const SETTINGS: () => Settings = () => ({ music_dir: musicDir, quality: "256", q
 
 async function dispatch(method: string, params: Record<string, unknown>): Promise<unknown> {
   switch (method) {
-    case "ping":
-      if (!(await sessionStatus()).logged_in) throw new Error(SESSION_EXPIRED_MESSAGE);
+    case "ping": {
+      const session = await sessionStatus();
+      if (!offlineMode && !session.logged_in) throw new Error(SESSION_EXPIRED_MESSAGE);
       return { pong: true };
+    }
     case "settings":
       return SETTINGS();
     case "queue":
-      return snapshot();
+      return offlineMode ? [] : snapshot();
     case "albums": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
       const artist = isStr(params.artist) ? params.artist : "";
       const { value } = await withItunes((itunes) => api("POST", "/api/music/albums/search", { artist, itunes }));
       return listOf(isAlbum)(value) ? value : [];
     }
     case "tracks": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
       const album = albumBody(params.album);
       const { value, answers } = await withItunes((itunes) => api("POST", "/api/music/tracks", { album, itunes }));
       if (isInt(album.collection_id)) trackAnswers.set(album.collection_id, answers);
       return value === null || listOf(isTrack)(value) ? value : null;
     }
     case "download": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
       const album = albumBody(params.album);
       let itunes = isInt(album.collection_id) ? trackAnswers.get(album.collection_id) : undefined;
       if (!itunes) { // the track list was not opened in this session: fetch its answers first
@@ -350,6 +461,7 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       return { job_id: tracked.view.job_id, position: snapshot().filter((j) => j.state === "queued").length - 1 };
     }
     case "cancel": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
       const wanted = isInt(params.job_id) ? params.job_id : null;
       const targets = [...jobs.values()].filter((j) => (j.view.state === "queued" || j.view.state === "running") &&
         (wanted === null || j.view.job_id === wanted));
@@ -375,6 +487,7 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
     case "save_lyrics":
     case "save_lyrics_offset":
     case "refetch_lyrics": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
       const path = isStr(params.path) ? params.path : "";
       const rel = toRelative(path);
       const result = method === "save_lyrics"
@@ -394,8 +507,10 @@ export async function connect(next: SidecarListeners): Promise<() => void> {
   listeners = next;
   await sessionStatus();
   next.onSettings(SETTINGS());
-  startPolling(); // picks up albums still downloading from an earlier session
-  void syncLibrary().catch(() => undefined);
+  if (!offlineMode) {
+    startPolling(); // picks up albums still downloading from an earlier session
+    void syncLibrary().catch(() => undefined);
+  }
   return () => {
     listeners = null;
     stopPolling();

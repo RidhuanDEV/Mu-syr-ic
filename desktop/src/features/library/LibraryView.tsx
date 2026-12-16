@@ -134,10 +134,11 @@ const initialMode = (): "albums" | "songs" => {
   }
 };
 
-export function LibraryView({ refreshKey, onPlayed, backRef }: {
+export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: {
   refreshKey: number;
   onPlayed: () => void;
   backRef?: { current: (() => boolean) | null };
+  offline?: boolean;
 }) {
   const { t, engine } = useI18n();
   const player = usePlayer();
@@ -266,7 +267,7 @@ export function LibraryView({ refreshKey, onPlayed, backRef }: {
           {history.state === "error" && (
             <p className="error" role="alert">{engine(history.message)} <Button variant="ghost" onClick={() => void load()}>{t("lib.retry")}</Button></p>
           )}
-          {history.state === "ok" && all.length === 0 && <p className="muted">{t("lib.empty")}</p>}
+          {history.state === "ok" && all.length === 0 && <p className="muted">{t(offline ? "lib.emptyOffline" : "lib.empty")}</p>}
           {all.length > 0 && shown.length === 0 && (
             <p className="muted">{t("lib.noMatch", { q: query.trim() })} <Button variant="ghost" onClick={() => setQuery("")}>{t("lib.clear")}</Button></p>
           )}
@@ -301,7 +302,7 @@ export function LibraryView({ refreshKey, onPlayed, backRef }: {
           {songs.state === "error" && (
             <p className="error" role="alert">{engine(songs.message)} <Button variant="ghost" onClick={() => void load()}>{t("lib.retry")}</Button></p>
           )}
-          {songs.state === "ok" && allSongs.length === 0 && <p className="muted">{t("lib.empty")}</p>}
+          {songs.state === "ok" && allSongs.length === 0 && <p className="muted">{t(offline ? "lib.emptyOffline" : "lib.empty")}</p>}
           {allSongs.length > 0 && shownSongs.length === 0 && (
             <p className="muted">{t("lib.noMatch", { q: query.trim() })} <Button variant="ghost" onClick={() => setQuery("")}>{t("lib.clear")}</Button></p>
           )}

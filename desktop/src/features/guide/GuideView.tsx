@@ -38,7 +38,7 @@ function GuideBlock({ block }: { block: Block }) {
   }
 }
 
-export function GuideView({ onReplayTour }: { onReplayTour: () => void }) {
+export function GuideView({ onReplayTour, offline = false }: { onReplayTour: () => void; offline?: boolean }) {
   const { t, lang } = useI18n();
   const sections = GUIDE[lang];
   const mainRef = useRef<HTMLElement>(null);
@@ -91,17 +91,21 @@ export function GuideView({ onReplayTour }: { onReplayTour: () => void }) {
           <a href={`#guide-${s.id}`} aria-current={activeId === s.id ? "location" : undefined}
             onClick={() => setActiveId(s.id)}>{s.title}</a>
         </li>)}</ol>
-        <div className="guide__replay-desktop">
-          <Button onClick={onReplayTour}>{t("set.replay")}</Button>
-        </div>
+        {!offline && (
+          <div className="guide__replay-desktop">
+            <Button onClick={onReplayTour}>{t("set.replay")}</Button>
+          </div>
+        )}
       </nav>
       <div className="guide__body">
         <div className="guide__intro">
           <h2>{t("guide.title")}</h2>
           <p className="muted">{t("guide.intro")}</p>
-          <div className="guide__replay-mobile">
-            <Button onClick={onReplayTour}>{t("set.replay")}</Button>
-          </div>
+          {!offline && (
+            <div className="guide__replay-mobile">
+              <Button onClick={onReplayTour}>{t("set.replay")}</Button>
+            </div>
+          )}
         </div>
         {sections.map((s) => (
           <section key={s.id} id={`guide-${s.id}`} aria-labelledby={`g-${s.id}`}>
