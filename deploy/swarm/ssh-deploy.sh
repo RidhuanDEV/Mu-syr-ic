@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Forced command for the CI deploy key:
-#   authorized_keys: restrict,command="/opt/musyric/bin/ssh-deploy" ssh-ed25519 AAAA... musyric-ci
-# Installed root-owned at /opt/musyric/bin/ssh-deploy; this copy documents it. It accepts only
+#   authorized_keys: restrict,command="/home/deploy/musyric/bin/ssh-deploy" ssh-ed25519 AAAA... musyric-ci
+# Installed as ~/musyric/bin/ssh-deploy of the deploy user; this copy documents it. It accepts only
 #   deploy <40-hex commit on origin/main>   |   rollback
 # and runs the deploy script from that exact commit. stdin is passed through for the GHCR login.
 set -euo pipefail
-SRC_DIR="/opt/musyric/src"
+SRC_DIR="${HOME:?}/musyric/src"
 request="${SSH_ORIGINAL_COMMAND:-}"
 case "$request" in
   "deploy "*)

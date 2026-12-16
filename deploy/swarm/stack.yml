@@ -1,5 +1,5 @@
 # Musyric on a single Docker Swarm node, behind the Traefik already running on the host.
-# Deployed by deploy.sh (never by hand with secrets on the command line). Values come from /opt/musyric/.env.
+# Deployed by deploy.sh (never by hand with secrets on the command line). Values come from ~/musyric/.env.
 services:
   api:
     image: ${MUSYRIC_IMAGE:?}

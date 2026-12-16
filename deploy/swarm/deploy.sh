@@ -11,7 +11,7 @@
 # Nothing here prints secrets: GitHub Actions logs of a public repository are public.
 set -euo pipefail
 
-APP_DIR="${MUSYRIC_APP_DIR:-/opt/musyric}"
+APP_DIR="${MUSYRIC_APP_DIR:-${HOME:?}/musyric}"
 STACK="musyric"
 IMAGE_REPO="ghcr.io/ridhuandev/musyric-server"
 ENV_FILE="${APP_DIR:?}/.env"
