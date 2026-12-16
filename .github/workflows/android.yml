@@ -16,6 +16,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   apk:
+    # The phone app talks to the fork's server and is released from the fork only.
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:

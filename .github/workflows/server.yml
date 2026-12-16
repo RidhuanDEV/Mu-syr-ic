@@ -5,6 +5,8 @@
 # The key is restricted on the server to `deploy <sha>` and `rollback` (deploy/swarm/ssh-deploy.sh).
 # Without those secrets the deploy job is skipped with a notice.
 name: Server
+# Runs only in the RidhuanDEV/Mu-syr-ic fork, which owns the server, its image and the VPS; in other copies of
+# the repository (e.g. upstream after a merge) every job is skipped.
 on:
   push:
     paths: ["server/**", "musyric/**", "tests/**", "requirements.txt", "deploy/**", ".github/workflows/server.yml"]
@@ -26,7 +28,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   engine:
-    if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic' && (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -39,7 +41,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   server:
-    if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic' && (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -69,7 +71,7 @@ jobs:
 
   image:
     needs: [engine, server]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.action == 'deploy')
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.action == 'deploy')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -137,7 +139,7 @@ jobs:
         run: rm -f ~/.ssh/deploy_key
 
   rollback:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic' && github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: production
