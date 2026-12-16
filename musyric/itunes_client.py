@@ -1,4 +1,5 @@
 import os
+import time
 import requests
 from dataclasses import dataclass
 from typing import Optional, List
@@ -21,19 +22,52 @@ class ItunesError(RuntimeError):
     pass
 
 ITUNES_TIMEOUT = (4, 8)
+# Connecting is retried: some networks (e.g. a VPS with no IPv6) sometimes fail to reach one of Apple's
+# edge addresses, and the next attempt usually lands on a working one. A GET is safe to repeat.
+ITUNES_CONNECT_ATTEMPTS = 3
+ITUNES_RETRY_DELAYS = (0.4, 1.0)
 ITUNES_NETWORK_ERROR = "Could not reach iTunes. Check your internet connection or DNS and try again."
 ITUNES_TIMEOUT_ERROR = "iTunes took too long to respond. Try again."
 ITUNES_RATE_LIMIT_ERROR = "iTunes is temporarily limiting requests. Wait a moment and try again."
 ITUNES_SERVER_ERROR = "iTunes returned a temporary server error. Try again."
 
+_DNS_FAILURE_MARKERS = ("getaddrinfo", "name or service not known", "name resolution", "nodename nor servname")
+
+
+def _is_dns_failure(err: BaseException) -> bool:
+    """True when the name could not be resolved: the device is most likely offline, so do not wait."""
+    seen: List[BaseException] = []
+    current: Optional[BaseException] = err
+    while current is not None and current not in seen:
+        seen.append(current)
+        if type(current).__name__ == "NameResolutionError":
+            return True
+        reason = getattr(current, "reason", None)
+        current = reason if isinstance(reason, BaseException) else (current.__cause__ or current.__context__)
+    text = " ".join(str(e) for e in seen).lower()
+    return any(marker in text for marker in _DNS_FAILURE_MARKERS)
+
+
 def _itunes_get(url: str, params: dict) -> Optional[dict]:
-    """Performs an iTunes API GET request, failing fast on network/rate-limit/server errors."""
-    try:
-        response = requests.get(url, params=params, timeout=ITUNES_TIMEOUT)
-    except requests.Timeout as err:
-        raise ItunesError(ITUNES_TIMEOUT_ERROR) from err
-    except requests.RequestException as err:
-        raise ItunesError(ITUNES_NETWORK_ERROR) from err
+    """Performs an iTunes API GET request. A failed connection to a resolved address is retried a few
+    times; DNS failures (offline), rate limits, server errors and slow answers fail fast."""
+    response = None
+    for attempt in range(ITUNES_CONNECT_ATTEMPTS):
+        try:
+            response = requests.get(url, params=params, timeout=ITUNES_TIMEOUT)
+            break
+        except (requests.ConnectionError, requests.ConnectTimeout) as err:
+            if attempt + 1 < ITUNES_CONNECT_ATTEMPTS and not _is_dns_failure(err):
+                time.sleep(ITUNES_RETRY_DELAYS[min(attempt, len(ITUNES_RETRY_DELAYS) - 1)])
+                continue
+            message = ITUNES_TIMEOUT_ERROR if isinstance(err, requests.Timeout) else ITUNES_NETWORK_ERROR
+            raise ItunesError(message) from err
+        except requests.Timeout as err:
+            raise ItunesError(ITUNES_TIMEOUT_ERROR) from err
+        except requests.RequestException as err:
+            raise ItunesError(ITUNES_NETWORK_ERROR) from err
+    if response is None:
+        raise ItunesError(ITUNES_NETWORK_ERROR)
 
     if response.status_code in (403, 429):
         raise ItunesError(ITUNES_RATE_LIMIT_ERROR)

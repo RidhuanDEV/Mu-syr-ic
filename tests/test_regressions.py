@@ -689,6 +689,29 @@ class LyricsEnhancementTests(TempDirsTestCase):
 
 
 class ItunesClientTests(unittest.TestCase):
+
+    def test_itunes_connection_failures_are_retried_then_succeed(self):
+        ok = mock.Mock(status_code=200)
+        ok.json.return_value = {"results": []}
+        flaky = [requests.ConnectTimeout("edge timed out"), requests.ConnectionError("Network is unreachable"), ok]
+        with mock.patch.object(itunes_client.requests, "get", side_effect=flaky) as get, \
+                mock.patch.object(itunes_client.time, "sleep") as sleep:
+            self.assertEqual(itunes_client._itunes_get("https://itunes.apple.com/search", {"term": "x"}), {"results": []})
+        self.assertEqual(get.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_itunes_read_timeout_and_rate_limit_are_not_retried(self):
+        with mock.patch.object(itunes_client.requests, "get", side_effect=requests.ReadTimeout("slow")) as get, \
+                mock.patch.object(itunes_client.time, "sleep"):
+            with self.assertRaises(itunes_client.ItunesError) as err:
+                itunes_client._itunes_get("https://itunes.apple.com/search", {"term": "x"})
+        self.assertEqual(str(err.exception), itunes_client.ITUNES_TIMEOUT_ERROR)
+        self.assertEqual(get.call_count, 1)
+        limited = mock.Mock(status_code=429)
+        with mock.patch.object(itunes_client.requests, "get", return_value=limited) as get:
+            with self.assertRaises(itunes_client.ItunesError):
+                itunes_client._itunes_get("https://itunes.apple.com/search", {"term": "x"})
+        self.assertEqual(get.call_count, 1)
     def test_dns_or_connection_error_fails_fast(self) -> None:
         with mock.patch.object(
             itunes_client.requests, "get", side_effect=requests.ConnectionError("getaddrinfo failed")
