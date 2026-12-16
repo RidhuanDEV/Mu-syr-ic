@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
+import { IconButton } from "../../components/ui/IconButton";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
@@ -10,6 +11,7 @@ import { request } from "../../lib/engine";
 import { isLyrics, type Lyrics } from "../../lib/types";
 import { LEAD_SECONDS, OFFSET_COARSE_MS, OFFSET_STEP_MS, useLyricOffset } from "./lyricsState";
 import { usePlayer, usePlayerTime } from "./PlayerProvider";
+import { upcoming } from "./queue";
 
 type LyricsLoad = { state: "loading" } | { state: "error"; message: string } | { state: "ok"; data: Lyrics };
 
@@ -74,6 +76,7 @@ function SyncedLyrics({ source, path, onSaveOffset, savingOffset, actions }: {
   // While paused, the ~4 Hz time only changes on a seek; that is when the lines must be re-read.
   const pausedAt = playing ? -1 : time;
   const [active, setActive] = useState(() => activeLineIndex(lines, getTime() + shift));
+  const [toolsOpen, setToolsOpen] = useState(false);
   const listRef = useRef<HTMLOListElement>(null);
   const pausedUntil = useRef(0);
 
@@ -122,7 +125,15 @@ function SyncedLyrics({ source, path, onSaveOffset, savingOffset, actions }: {
 
   return (
     <>
-      <div className="np-sync" role="group" aria-label={t("np.sync")} title={t("np.syncHelp")}>
+      <div className="np-sync-bar">
+        <Button variant="ghost" aria-expanded={toolsOpen} onClick={() => setToolsOpen((v) => !v)}>
+          <Icon name="settings" size={16} />
+          <span>{t("np.tools")}</span>
+          {offsetMs !== 0 && <span className="badge badge--live num">{t("np.syncValue", { v: formatOffset(offsetMs) })}</span>}
+          <Icon name={toolsOpen ? "chevronUp" : "chevronDown"} size={16} />
+        </Button>
+      </div>
+      <div className="np-sync" data-open={toolsOpen || undefined} role="group" aria-label={t("np.sync")} title={t("np.syncHelp")}>
         <span className="eyebrow">{t("np.sync")}</span>
         <Button variant="ghost" aria-label={t("np.syncLaterStep", { s: "0.5" })} onClick={() => setOffsetMs(offsetMs - OFFSET_COARSE_MS)}>{"\u2212"}0.5</Button>
         <Button variant="ghost" aria-label={t("np.syncLater")} onClick={() => setOffsetMs(offsetMs - OFFSET_STEP_MS)}>{"\u2212"}0.1</Button>
@@ -276,9 +287,14 @@ function LyricsPane() {
   );
 }
 
-export function NowPlayingView({ onBack }: { onBack: () => void }) {
+export function NowPlayingView({ onBack, queueExpanded = false, onQueue }: {
+  onBack: () => void;
+  queueExpanded?: boolean;
+  onQueue?: () => void;
+}) {
   const { t } = useI18n();
-  const { current, assetsReady } = usePlayer();
+  const { current, assetsReady, state } = usePlayer();
+  const waiting = upcoming(state).length;
   const coverSrc = current?.cover && assetsReady ? convertFileSrc(current.cover) : "";
   const [coverError, setCoverError] = useState(false);
 
@@ -289,7 +305,16 @@ export function NowPlayingView({ onBack }: { onBack: () => void }) {
   return (
     <main className="np">
       <div className="np__bar">
-        <Button variant="ghost" onClick={onBack}>← {t("np.back")}</Button>
+        <Button variant="ghost" onClick={onBack}>
+          <Icon name="chevronLeft" size={18} />
+          <span>{t("np.back")}</span>
+        </Button>
+        {onQueue && (
+          <span className="np__queue-btn">
+            <IconButton icon="queue" label={t("player.queue", { n: waiting })} pressed={queueExpanded} onClick={onQueue} />
+            {waiting > 0 && <span className="np__queue-count num" aria-hidden="true">{waiting}</span>}
+          </span>
+        )}
       </div>
       {!current ? (
         <p className="muted np__empty">{t("np.none")}</p>

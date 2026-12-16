@@ -23,6 +23,8 @@ const STROKED = {
   note: "M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z",
   chevronUp: "M6 15l6-6 6 6",
   chevronDown: "M6 9l6 6 6-6",
+  chevronLeft: "M15 6l-6 6 6 6",
+  chevronRight: "M9 6l6 6-6 6",
   miniPlayer: "M3 5h18v14H3zM12 12h7v5h-7z",
   expand: "M15 4h5v5M20 4l-6 6M9 20H4v-5M4 20l6-6",
   quoteLyrics: "M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-4 4v-4H6a2 2 0 0 1-2-2zM9 9h.01M10 9c0 1.2-.4 2-1.2 2.4M14 9h.01M15 9c0 1.2-.4 2-1.2 2.4",

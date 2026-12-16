@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
+import { Icon } from "../../components/ui/Icon";
 import { TextField } from "../../components/ui/TextField";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n, type Translate } from "../../lib/i18n";
@@ -164,7 +165,7 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
   }
 
   return (
-    <main className="workspace">
+    <main className="workspace" data-detail-open={selected ? "true" : undefined}>
       <section className="albums" aria-labelledby="albums-title">
         <form className="search" onSubmit={(e) => void search(e)} role="search" data-tour="search">
           <TextField label={t("search.label")} hideLabel type="search" placeholder={t("search.placeholder")}
@@ -198,6 +199,7 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
                     </span>
                     {a.is_complete ? <span className="badge">{t("search.badgeDownloaded")}</span>
                       : a.downloaded_count > 0 ? <span className="badge badge--partial">{a.downloaded_count}/{a.track_count}</span> : null}
+                    <span className="row-chevron" aria-hidden="true"><Icon name="chevronRight" size={18} /></span>
                   </Button>
                 </li>
               ))}
@@ -210,9 +212,15 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
         {!selected && <p className="muted pad">{t("search.pickAlbum")}</p>}
         {selected && (
           <>
+            <div className="detail__back">
+              <Button variant="ghost" onClick={() => { preview.stop(); setSelected(null); }}>
+                <Icon name="chevronLeft" size={18} />
+                <span>{t("search.backAlbums")}</span>
+              </Button>
+            </div>
             <div className="detail__head">
               <img key={`${selected.collection_id}-${coverAttempt}`} src={selected.cover_url_hq} alt={t("search.coverAlt", { album: selected.album })} width={120} height={120} className="detail__cover" />
-              <div>
+              <div className="detail__head-text">
                 <p className="eyebrow">{t("search.albumEyebrow", { n: selected.track_count })}</p>
                 <h2>{selected.album}</h2>
                 <p className="muted">{selected.artist}{selected.year ? ` · ${selected.year}` : ""}</p>
@@ -258,13 +266,15 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary }:
             )}
 
             <footer className="actionbar" data-tour="download">
-              {!albumJob && lastSummary?.collection_id === selected.collection_id && <SummaryText summary={lastSummary} t={t} engine={engine} />}
-              {albumJob && (
-                <span className="badge badge--live">
-                  {albumJob.state === "running" ? t("search.jobRunning", { done: albumJob.finished, total: albumJob.total }) : t("search.jobWaiting")}
-                </span>
-              )}
-              <span className="muted num">{t("search.selectedSize", { n, mb: selectedMb.toFixed(0) })}</span>
+              <div className="actionbar__meta">
+                {!albumJob && lastSummary?.collection_id === selected.collection_id && <SummaryText summary={lastSummary} t={t} engine={engine} />}
+                {albumJob && (
+                  <span className="badge badge--live">
+                    {albumJob.state === "running" ? t("search.jobRunning", { done: albumJob.finished, total: albumJob.total }) : t("search.jobWaiting")}
+                  </span>
+                )}
+                <span className="muted num">{t("search.selectedSize", { n, mb: selectedMb.toFixed(0) })}</span>
+              </div>
               <Button variant="primary" disabled={!engineReady || n === 0}
                 onClick={() => {
                   if (selected) savedSelectionRef.current.set(selected.collection_id, checked);

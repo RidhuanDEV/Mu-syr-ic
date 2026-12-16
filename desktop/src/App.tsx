@@ -231,11 +231,13 @@ function Shell() {
               <Button key={tab.id} variant="ghost" aria-current={view === tab.id ? "page" : undefined}
                 data-tour={tab.id === "library" ? "library-tab" : undefined}
                 disabled={!ready && tab.id !== "guide" && tab.id !== "settings"} onClick={() => openTab(tab.id)}>
-                <Icon name={tab.icon} size={18} />
+                <span className="tabs__icon">
+                  <Icon name={tab.icon} size={20} />
+                  {tab.id === "downloads" && activeJobs > 0 && (
+                    <span className="tab-count num" aria-label={t("nav.activeCount", { n: activeJobs })}>{activeJobs}</span>
+                  )}
+                </span>
                 <span className="tabs__label">{t(tab.label)}</span>
-                {tab.id === "downloads" && activeJobs > 0 && (
-                  <span className="tab-count num" aria-label={t("nav.activeCount", { n: activeJobs })}>{activeJobs}</span>
-                )}
               </Button>
             ))}
           </nav>
@@ -256,7 +258,13 @@ function Shell() {
             {view === "downloads" && <DownloadsView jobs={jobs} />}
             {view === "settings" && <SettingsView settings={settings} downloadsActive={activeJobs > 0} onReplayTour={replayTour} />}
             {view === "guide" && <GuideView onReplayTour={replayTour} />}
-            {view === "nowplaying" && <NowPlayingView onBack={() => setView(lastTab)} />}
+            {view === "nowplaying" && (
+              <NowPlayingView
+                onBack={() => setView(lastTab)}
+                queueExpanded={trayExpanded}
+                onQueue={() => setTrayExpanded(!trayExpanded)}
+              />
+            )}
           </div>
         </div>
 

@@ -42,6 +42,7 @@ export function GuideView({ onReplayTour }: { onReplayTour: () => void }) {
   const { t, lang } = useI18n();
   const sections = GUIDE[lang];
   const mainRef = useRef<HTMLElement>(null);
+  const tocRef = useRef<HTMLOListElement>(null);
   const [activeId, setActiveId] = useState(sections[0]?.id);
 
   // Highlights the section being read in the contents list: the last heading that has reached the top
@@ -59,7 +60,7 @@ export function GuideView({ onReplayTour }: { onReplayTour: () => void }) {
       } else {
         for (const s of sections) {
           const el = document.getElementById(`guide-${s.id}`);
-          if (el && el.getBoundingClientRect().top - top <= 96) current = s.id;
+          if (el && el.getBoundingClientRect().top - top <= 120) current = s.id;
         }
       }
       setActiveId(current);
@@ -75,20 +76,32 @@ export function GuideView({ onReplayTour }: { onReplayTour: () => void }) {
     };
   }, [sections]);
 
+  useEffect(() => {
+    const list = tocRef.current;
+    if (!list || list.scrollWidth <= list.clientWidth) return;
+    const activeLink = list.querySelector<HTMLElement>('a[aria-current="location"]');
+    activeLink?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [activeId]);
+
   return (
     <main ref={mainRef} className="library page-full guide">
       <nav className="guide__toc" aria-label={t("guide.toc")}>
         <p className="eyebrow">{t("guide.title")}</p>
-        <ol>{sections.map((s) => <li key={s.id}>
+        <ol ref={tocRef}>{sections.map((s) => <li key={s.id}>
           <a href={`#guide-${s.id}`} aria-current={activeId === s.id ? "location" : undefined}
             onClick={() => setActiveId(s.id)}>{s.title}</a>
         </li>)}</ol>
-        <Button onClick={onReplayTour}>{t("set.replay")}</Button>
+        <div className="guide__replay-desktop">
+          <Button onClick={onReplayTour}>{t("set.replay")}</Button>
+        </div>
       </nav>
       <div className="guide__body">
         <div className="guide__intro">
           <h2>{t("guide.title")}</h2>
           <p className="muted">{t("guide.intro")}</p>
+          <div className="guide__replay-mobile">
+            <Button onClick={onReplayTour}>{t("set.replay")}</Button>
+          </div>
         </div>
         {sections.map((s) => (
           <section key={s.id} id={`guide-${s.id}`} aria-labelledby={`g-${s.id}`}>

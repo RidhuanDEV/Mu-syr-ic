@@ -69,6 +69,7 @@ function LoginView({ lastSession, onSignedIn }: { lastSession: Session | null; o
   return (
     <main className="login">
       <form className="login__form" onSubmit={(e) => void submit(e)} aria-labelledby="login-title">
+        <p className="eyebrow login__brand">Mu(syr)ic</p>
         <h1 id="login-title">{signUp ? t("login.signUpTitle") : t("login.title")}</h1>
         <p className="muted">{t("login.intro")}</p>
         <SegmentedControl label={t("login.mode")} hideLabel value={mode} disabled={busy}
