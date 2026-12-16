@@ -1,8 +1,8 @@
 # Install Musyric on a phone or a Mac
 
 Phones and Macs use **server mode**: your Musyric server downloads the albums, the app copies them to the
-device and plays them offline. You need the **server address** and an **account** from the person who runs
-the server (there is no public sign-up).
+device and plays them offline. The app already knows the server. To create your account you need the
+**invite code** from the person who runs Musyric.
 
 ## Android
 
@@ -10,7 +10,8 @@ the server (there is no public sign-up).
    `https://github.com/RidhuanDEV/Mu-syr-ic/releases/latest/download/Musyric-android.apk`
 2. Download `Musyric-android.apk` and open it. Android asks to allow installs from your browser: allow it
    for this install.
-3. Open Musyric, enter the server address, your email and password.
+3. Open Musyric, choose **Create account**, enter your email, a password (8+ characters) and the invite
+   code. Next time just **Sign in**.
 
 **Updates:** download the same link again and install it over the app. Your songs and sign-in stay.
 

@@ -20,6 +20,7 @@ umask 077
 {
   echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)"
   echo "JWT_SECRET=$(openssl rand -hex 48)"
+  echo "REGISTRATION_INVITE_CODE=$(openssl rand -hex 8)"
   echo "MUSYRIC_HOST=<public host name, e.g. api.example.com>"
   echo "EDGE_NETWORK=slos_public"
   echo "CERT_RESOLVER=le"
@@ -34,7 +35,10 @@ In GitHub, **Settings > Environments > production**, add the secrets `DEPLOY_HOS
 
 ## Accounts
 
-Public sign-up is off. Create accounts on the server (interactive; the password is typed, never logged):
+Friends create their own account in the app with the invite code: `REGISTRATION_INVITE_CODE` in
+`~/musyric/.env` (generate one with `openssl rand -hex 8`, then redeploy). Change the code to stop new
+sign-ups; empty means only the admin can create accounts. Accounts can also be created on the server
+(interactive; the password is typed, never logged):
 
 ```sh
 ssh -t <server> bash ~/musyric/src/deploy/swarm/deploy.sh create-user admin   # first account
