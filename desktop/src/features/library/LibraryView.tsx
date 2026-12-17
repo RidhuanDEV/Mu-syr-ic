@@ -34,7 +34,7 @@ function groupByAlbum(songs: LibrarySong[]): { first: number; songs: LibrarySong
 }
 
 /** Case- and accent-insensitive, so "beyonce" finds "Beyoncé". */
-const fold = (s: string): string => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+const fold = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEntry; refreshKey: number; onBack: () => void; onPlayed: () => void }) {
   const { t, engine } = useI18n();

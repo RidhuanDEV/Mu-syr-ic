@@ -158,6 +158,12 @@ function filesOf(song: LibrarySong): string[] {
   return files;
 }
 
+function allFiles(songs: readonly LibrarySong[]): string[] {
+  const out: string[] = [];
+  for (const song of songs) out.push(...filesOf(song));
+  return out;
+}
+
 /** Fetches the server's library and copies missing files to this device. Concurrent calls share one run. */
 export function syncLibrary(): Promise<void> {
   if (offlineMode) return Promise.reject(new Error(OFFLINE_MODE_BLOCKED));
@@ -171,7 +177,7 @@ export function syncLibrary(): Promise<void> {
       } catch {
         // cache full or unavailable: the next start syncs again
       }
-      const result = await call("remote_sync", { files: list.flatMap(filesOf), force: false });
+      const result = await call("remote_sync", { files: allFiles(list), force: false });
       if (!isSyncResult(result)) throw new Error("Unexpected answer from the app.");
     } finally {
       syncing = null;
@@ -217,7 +223,7 @@ async function localSongs(): Promise<LibrarySong[]> {
   const albumIds = new Map<string, number>();
 
   if (serverLibrary.length > 0) {
-    const present = await call("remote_local_files", { files: serverLibrary.flatMap(filesOf) });
+    const present = await call("remote_local_files", { files: allFiles(serverLibrary) });
     const onDevice = new Set(listOf(isStr)(present) ? present : []);
     for (const song of serverLibrary) {
       if (!onDevice.has(song.path)) continue;
@@ -417,7 +423,9 @@ async function withItunes(ask: (answers: ItunesAnswers) => Promise<unknown>): Pr
 const ALBUM_FIELDS = ["collection_id", "artist", "album", "cover_url_hq", "track_count", "year"] as const;
 function albumBody(raw: unknown): Record<string, unknown> {
   if (!isObject(raw)) throw new Error("album must be an object");
-  return Object.fromEntries(ALBUM_FIELDS.map((k) => [k, raw[k]]));
+  const out: Record<string, unknown> = {};
+  for (const k of ALBUM_FIELDS) out[k] = raw[k];
+  return out;
 }
 
 const SETTINGS: () => Settings = () => ({ music_dir: musicDir, quality: "256", qualities: ["256"] });

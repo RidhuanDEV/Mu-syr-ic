@@ -19,7 +19,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
-tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Server mode HTTP client (rustls with bundled web PKI roots: same behaviour on Android, iOS and desktop).
@@ -27,11 +26,15 @@ serde_json = "1"
 tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls", "http2", "json", "stream"], optional = true }
 futures-util = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["fs", "io-util", "sync", "time"], optional = true }
-# The shell plugin starts the sidecar (desktop sidecar mode only); the dialog plugin picks the music folder.
-tauri-plugin-shell = "2"
-tauri-plugin-dialog = "2"
 # Native Android background playback (Media3 MediaSessionService), back navigation, haptics, and system bars.
 tauri-plugin-musyric-audio = { path = "plugins/musyric-audio" }
+
+# Desktop-only plugins: sidecar shell, folder picker dialog, and "show in folder" opener.
+# Keeping them off mobile avoids pulling minSdk 24+ Android plugin libraries into the APK.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-opener = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-dialog = "2"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls", "http2", "json", "stream"] }
