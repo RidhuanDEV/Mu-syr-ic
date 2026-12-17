@@ -9,6 +9,11 @@ export default defineConfig(() => ({
   plugins: [react()],
   // TAURI_ENV_PLATFORM (android, ios, windows, darwin, linux) is set by the Tauri CLI for the build command.
   envPrefix: ["VITE_", "TAURI_ENV_"],
+  build: {
+    // Lower syntax (optional chaining, nullish coalescing, CSS color-4) so older Android System WebViews do not throw SyntaxError.
+    target: ["es2019", "chrome66"],
+    cssTarget: "chrome66",
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

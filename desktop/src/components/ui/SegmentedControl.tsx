@@ -19,7 +19,7 @@ export function SegmentedControl<T extends string>({ label, hideLabel = false, v
       <legend className={hideLabel ? "visually-hidden" : "ui-field__label"}>{label}</legend>
       <div className="ui-segmented__track">
         {options.map((o) => (
-          <label key={o.value} className="ui-segmented__option">
+          <label key={o.value} className="ui-segmented__option" data-checked={o.value === value || undefined}>
             <input type="radio" name={name} value={o.value} checked={o.value === value}
               onChange={() => onChange(o.value)} className="ui-segmented__input" />
             <span className="ui-segmented__label">{o.label}</span>

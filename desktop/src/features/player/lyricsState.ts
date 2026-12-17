@@ -10,7 +10,11 @@ export function readOffsets(): Record<string, number> {
   try {
     const parsed: unknown = JSON.parse(window.localStorage.getItem(OFFSET_STORAGE_KEY) ?? "{}");
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, number] => typeof e[1] === "number"));
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "number") out[k] = v;
+    }
+    return out;
   } catch {
     return {};
   }

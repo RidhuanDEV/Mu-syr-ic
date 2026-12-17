@@ -8,7 +8,10 @@ const STAMP = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 export function parseLrc(source: string): LyricLine[] {
   const lines: LyricLine[] = [];
   for (const raw of source.split(/\r?\n/)) {
-    const stamps = [...raw.matchAll(STAMP)];
+    STAMP.lastIndex = 0;
+    const stamps: RegExpExecArray[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = STAMP.exec(raw)) !== null) stamps.push(match);
     if (stamps.length === 0) continue;
     const text = raw.replace(STAMP, "").trim();
     for (const m of stamps) {

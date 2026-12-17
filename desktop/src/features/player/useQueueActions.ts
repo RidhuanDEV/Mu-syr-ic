@@ -88,7 +88,11 @@ export function useQueueActions() {
   };
 
   const clearUpcoming = () => {
-    const items = upcoming(p.state).flatMap((qi) => p.state.queue[qi] ?? []);
+    const items: PlayItem[] = [];
+    for (const qi of upcoming(p.state)) {
+      const item = p.state.queue[qi];
+      if (item) items.push(item);
+    }
     if (items.length === 0) return;
     p.clearUpcoming();
     notify({

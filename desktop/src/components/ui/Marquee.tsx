@@ -27,9 +27,13 @@ export function Marquee({ text, className = "", active = true }: MarqueeProps) {
       setOverflow(width > box.clientWidth + 1 ? width : 0);
     };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    return () => observer.disconnect();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(measure);
+      observer.observe(box);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
   }, [text]);
 
   const moving = active && overflow > 0;

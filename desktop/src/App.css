@@ -385,10 +385,10 @@ kbd {
   border-radius: 6px; cursor: pointer; transition: background-color 120ms ease;
 }
 .ui-segmented__option:hover { background: var(--state-hover); }
-.ui-segmented__option:has(:checked) { background: var(--md-primary-container); }
-.ui-segmented__option:has(:focus-visible) { outline: 2px solid var(--md-primary); outline-offset: 2px; }
+.ui-segmented__option[data-checked] { background: var(--md-primary-container); }
+.ui-segmented__option:focus-within { outline: 2px solid var(--md-primary); outline-offset: 2px; }
 .ui-segmented:disabled .ui-segmented__option { cursor: not-allowed; opacity: 0.38; }
-.ui-segmented__input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: inherit; }
+.ui-segmented__input { position: absolute; opacity: 0; top: 0; right: 0; bottom: 0; left: 0; margin: 0; cursor: inherit; }
 .ui-segmented__label { font-weight: 600; }
 .ui-segmented__hint { font-size: 12px; color: var(--md-on-surface-variant); }
 .ui-field__hint { font-size: 12px; color: var(--md-on-surface-variant); }
@@ -403,8 +403,8 @@ kbd {
 .ui-marquee[data-moving]:hover .ui-marquee__track { animation-play-state: paused; }
 @keyframes marquee { to { transform: translateX(calc(-1 * var(--marquee-distance))); } }
 
-.ui-coach { position: fixed; inset: 0; z-index: 50; }
-.ui-coach__scrim { position: absolute; inset: 0; background: var(--md-scrim); }
+.ui-coach { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 50; }
+.ui-coach__scrim { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: var(--md-scrim); }
 .ui-coach__spot {
   position: absolute; border-radius: var(--radius-panel); box-shadow: 0 0 0 9999px var(--md-scrim), 0 0 0 2px var(--md-tertiary);
   transition: top 220ms ease, left 220ms ease, width 220ms ease, height 220ms ease; pointer-events: none;
@@ -480,7 +480,7 @@ kbd {
 .lib-row__time { flex: none; min-width: 3.2em; text-align: right; font-size: 13px; color: var(--md-on-surface-variant); }
 
 /* Settings: one column, centered, so each setting reads top to bottom. */
-.settings > * { width: 100%; max-width: 80%; margin-inline: auto; }
+.settings > * { width: 100%; max-width: 80%; margin-left: auto; margin-right: auto; }
 .settings-stack { display: flex; flex-direction: column; }
 
 .guide { display: grid; grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); gap: 32px; line-height: 1.6; }
@@ -932,7 +932,7 @@ kbd {
   .tray__tail { justify-self: end; }
   .tray__empty { padding: 6px 8px 8px; }
   .tray__list { grid-template-columns: minmax(0, 1fr); }
-  .tray[data-expanded] .tray__list { max-height: 44dvh; }
+  .tray[data-expanded] .tray__list { max-height: 44vh; max-height: 44dvh; }
   .tray__item { gap: 2px; }
   .tray__no { width: 24px; height: 24px; font-size: 11px; }
   .tray__actions { gap: 0; }
@@ -1035,7 +1035,7 @@ kbd {
   .lib-album__actions .ui-button { justify-content: center; min-height: 44px; padding: 6px 10px; }
   .lib-album__actions .ui-button--primary,
   .lib-album__actions .ui-button--ghost { grid-column: 1 / -1; }
-  .lib-group__head { top: -14px; margin-inline: -12px; padding: 8px 12px; }
+  .lib-group__head { top: -14px; margin-left: -12px; margin-right: -12px; padding: 8px 12px; }
   .lib-track { gap: 2px; }
   .lib-track__actions .ui-icon-button { width: 42px; height: 42px; }
   .lib-track:not(.lib-row) .ui-button--row {
@@ -1084,7 +1084,7 @@ kbd {
     position: sticky;
     top: 0;
     z-index: 2;
-    margin-inline: -12px;
+    margin-left: -12px; margin-right: -12px;
     padding: 10px 12px 8px;
     background: var(--md-surface-container);
     border-bottom: 1px solid var(--md-outline-variant);

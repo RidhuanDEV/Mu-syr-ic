@@ -1,14 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: core IPC, 'show in folder' and the folder picker. No shell or fs access; Rust owns the sidecar.",
+  "description": "Main window: core IPC and native audio playback on all platforms.",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
-    "opener:allow-reveal-item-in-dir",
-    "dialog:allow-open",
     "musyric-audio:default"
   ]
 }

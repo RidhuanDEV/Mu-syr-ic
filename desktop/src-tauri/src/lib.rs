@@ -17,12 +17,13 @@ mod window;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_musyric_audio::init());
 
     #[cfg(desktop)]
-    let builder = builder.manage(window::WindowModeState::default());
+    let builder = builder
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(window::WindowModeState::default());
 
     #[cfg(all(desktop, not(feature = "server-mode")))]
     let builder = builder
