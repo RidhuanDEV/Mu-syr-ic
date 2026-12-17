@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import * as nativeAudio from "../../lib/nativeAudio";
+import { IS_ANDROID, type NativePlaybackState, type NativeTrack } from "../../lib/nativeAudio";
 import { isLibraryTrack, isObject } from "../../lib/types";
 import { currentItem, hasNext, hasPrevious, initialQueue, queueReducer, type LoopMode, type PlayItem, type QueueState } from "./queue";
 
@@ -58,6 +60,26 @@ const isPlayItem = (v: unknown): v is PlayItem =>
   isObject(v) && typeof v.uid === "string" && typeof v.album === "string" && typeof v.artist === "string" && isLibraryTrack(v);
 
 const isLoopMode = (v: unknown): v is LoopMode => v === "off" || v === "all" || v === "one";
+
+function orderedNativeTracks(s: QueueState): NativeTrack[] {
+  const out: NativeTrack[] = [];
+  for (const qi of s.order) {
+    const item = s.queue[qi];
+    if (!item) continue;
+    out.push({
+      path: item.path,
+      title: item.title,
+      artist: item.artist,
+      album: item.album,
+      cover: item.cover,
+    });
+  }
+  return out;
+}
+
+function queueSignature(s: QueueState): string {
+  return s.order.map((qi) => s.queue[qi]?.uid ?? "").join("|");
+}
 
 function readSavedPlayer(): SavedPlayer {
   const fallback: SavedPlayer = { volume: 0.9, muted: false, state: initialQueue, time: 0 };
@@ -153,8 +175,84 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   latestRef.current = { volume, muted, state };
   const lastSaveRef = useRef(0);
 
-  // Audio element -> React state.
+  // Android native Media3 playback sync state (60 fps lyric clock interpolation + loop/echo guards).
+  const clockRef = useRef({ baseSec: initial.time, atPerfMs: performance.now(), running: false, durationSec: 0 });
+  const nativeBootedRef = useRef(false);
+  const nativeSyncEchoRef = useRef(false);
+  const lastNativeLoadTokenRef = useRef(initial.state.loadToken);
+  const lastNativeQueueSigRef = useRef(queueSignature(initial.state));
+
+  const getTime = useCallback(() => {
+    if (!IS_ANDROID) return audio.currentTime;
+    const c = clockRef.current;
+    if (!c.running) return c.baseSec;
+    const elapsed = Math.max(0, (performance.now() - c.atPerfMs) / 1000);
+    const est = c.baseSec + elapsed;
+    return c.durationSec > 0 ? Math.min(est, c.durationSec) : est;
+  }, [audio]);
+
+  const applyNativeState = useCallback((ns: NativePlaybackState) => {
+    const posSec = Math.max(0, ns.positionMs / 1000);
+    const durSec = Math.max(0, ns.durationMs / 1000);
+    clockRef.current = {
+      baseSec: posSec,
+      atPerfMs: performance.now(),
+      running: ns.clockRunning,
+      durationSec: durSec,
+    };
+    setTime({ time: posSec, duration: durSec });
+    setPlaying(ns.playing);
+    setError(ns.error);
+
+    const { volume: v, muted: m, state: s } = latestRef.current;
+    const now = Date.now();
+    if (!ns.playing || now - lastSaveRef.current >= SAVE_THROTTLE_MS) {
+      lastSaveRef.current = now;
+      writeSavedPlayer(v, m, s, posSec);
+    }
+
+    if (ns.hasMedia && ns.index >= 0 && ns.index < s.order.length) {
+      if (ns.index !== s.pos || ns.playing !== s.wantPlay) {
+        nativeSyncEchoRef.current = true;
+        dispatch({ type: "syncPos", pos: ns.index, wantPlay: ns.playing });
+      }
+    } else if (!ns.playing && s.wantPlay && (ns.error || ns.ended)) {
+      nativeSyncEchoRef.current = true;
+      dispatch({ type: "pause" });
+    }
+  }, []);
+
+  // Android native Media3 event subscription & resume resync.
   useEffect(() => {
+    if (!IS_ANDROID) return;
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void nativeAudio.onPlaybackState((ns) => {
+      if (alive) applyNativeState(ns);
+    }).then((listener) => {
+      if (!listener) return;
+      if (!alive) void listener.unregister();
+      else unlisten = () => void listener.unregister();
+    }).catch(() => undefined);
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void nativeAudio.getState().then((ns) => {
+          if (alive && ns) applyNativeState(ns);
+        });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      alive = false;
+      unlisten?.();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [applyNativeState]);
+
+  // Desktop / Web HTML5 <audio> element -> React state.
+  useEffect(() => {
+    if (IS_ANDROID) return;
     const onTime = () => {
       const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
       setTime({ time: audio.currentTime, duration: dur });
@@ -163,6 +261,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         lastSaveRef.current = now;
         const { volume: v, muted: m, state: s } = latestRef.current;
         writeSavedPlayer(v, m, s, audio.currentTime);
+      }
+      if ("mediaSession" in navigator && typeof navigator.mediaSession.setPositionState === "function" && dur > 0) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: dur,
+            playbackRate: audio.playbackRate || 1,
+            position: Math.min(Math.max(audio.currentTime, 0), dur),
+          });
+        } catch {
+          // ignore unsupported position state
+        }
       }
     };
     const onLoadedMetadata = () => {
@@ -210,21 +319,119 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Persist immediately on queue/volume/mute changes and right before window closes.
   useEffect(() => {
     lastSaveRef.current = Date.now();
-    writeSavedPlayer(volume, muted, state, pendingSeekRef.current ?? audio.currentTime);
-  }, [volume, muted, state, audio]);
+    writeSavedPlayer(volume, muted, state, pendingSeekRef.current ?? getTime());
+  }, [volume, muted, state, getTime]);
 
   useEffect(() => {
     const onUnload = () => {
       const { volume: v, muted: m, state: s } = latestRef.current;
-      writeSavedPlayer(v, m, s, pendingSeekRef.current ?? audio.currentTime);
+      writeSavedPlayer(v, m, s, pendingSeekRef.current ?? getTime());
     };
     window.addEventListener("beforeunload", onUnload);
     return () => window.removeEventListener("beforeunload", onUnload);
-  }, [audio]);
+  }, [getTime]);
 
-  // Load the current song whenever the queue asks for a (re)load, once the asset protocol allows the music dir.
+  // Android: bootstrap native playback service on first assetsReady, and sync queue/loadToken changes.
   useEffect(() => {
-    if (!assetsReady) return;
+    if (!IS_ANDROID || !assetsReady) return;
+    const sig = queueSignature(state);
+    const effVol = muted ? 0 : volume;
+
+    if (!nativeBootedRef.current) {
+      nativeBootedRef.current = true;
+      lastNativeLoadTokenRef.current = state.loadToken;
+      lastNativeQueueSigRef.current = sig;
+      void nativeAudio.getState().then((existing) => {
+        if (existing?.hasMedia && existing.index >= 0 && existing.index < latestRef.current.state.order.length) {
+          pendingSeekRef.current = null;
+          applyNativeState(existing);
+          return;
+        }
+        const s = latestRef.current.state;
+        const tracks = orderedNativeTracks(s);
+        if (tracks.length === 0 || s.pos < 0) return;
+        const startPosMs = Math.round((pendingSeekRef.current ?? 0) * 1000);
+        pendingSeekRef.current = null;
+        void nativeAudio.setQueue({
+          tracks,
+          startIndex: s.pos,
+          positionMs: startPosMs,
+          play: s.wantPlay,
+          repeatMode: s.loop,
+          volume: latestRef.current.muted ? 0 : latestRef.current.volume,
+          keepCurrent: false,
+        });
+      });
+      return;
+    }
+
+    const loadChanged = state.loadToken !== lastNativeLoadTokenRef.current;
+    const queueChanged = sig !== lastNativeQueueSigRef.current;
+    if (!loadChanged && !queueChanged) return;
+
+    lastNativeLoadTokenRef.current = state.loadToken;
+    lastNativeQueueSigRef.current = sig;
+
+    const tracks = orderedNativeTracks(state);
+    if (tracks.length === 0 || state.pos < 0) {
+      clockRef.current = { baseSec: 0, atPerfMs: performance.now(), running: false, durationSec: 0 };
+      setTime({ time: 0, duration: 0 });
+      setPlaying(false);
+      setError(false);
+      void nativeAudio.setQueue({
+        tracks: [],
+        startIndex: 0,
+        positionMs: 0,
+        play: false,
+        repeatMode: state.loop,
+        volume: effVol,
+        keepCurrent: false,
+      });
+      return;
+    }
+
+    if (loadChanged) {
+      setError(false);
+      clockRef.current = { baseSec: 0, atPerfMs: performance.now(), running: false, durationSec: 0 };
+      setTime({ time: 0, duration: 0 });
+    }
+    void nativeAudio.setQueue({
+      tracks,
+      startIndex: state.pos,
+      positionMs: 0,
+      play: state.wantPlay,
+      repeatMode: state.loop,
+      volume: effVol,
+      keepCurrent: !loadChanged,
+    });
+  }, [assetsReady, state.loadToken, state.queue, state.order, state.pos, state.loop, state.wantPlay, volume, muted, applyNativeState]);
+
+  // Android: sync play/pause intent when toggled without a loadToken change.
+  useEffect(() => {
+    if (!IS_ANDROID || !assetsReady || !nativeBootedRef.current) return;
+    if (nativeSyncEchoRef.current) {
+      nativeSyncEchoRef.current = false;
+      return;
+    }
+    if (!current) return;
+    if (state.wantPlay) void nativeAudio.play();
+    else void nativeAudio.pause();
+  }, [state.wantPlay, assetsReady, current]);
+
+  // Android: sync repeat mode and volume to Media3 service.
+  useEffect(() => {
+    if (!IS_ANDROID || !assetsReady) return;
+    void nativeAudio.setRepeatMode(state.loop);
+  }, [state.loop, assetsReady]);
+
+  useEffect(() => {
+    if (!IS_ANDROID || !assetsReady) return;
+    void nativeAudio.setVolume(muted ? 0 : volume);
+  }, [volume, muted, assetsReady]);
+
+  // Desktop/Web: load the current song whenever the queue asks for a (re)load, once the asset protocol allows the music dir.
+  useEffect(() => {
+    if (IS_ANDROID || !assetsReady) return;
     const isInitialRestore = initialMountRef.current;
     initialMountRef.current = false;
     setError(false);
@@ -250,71 +457,125 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [state.loadToken, assetsReady]);
 
   useEffect(() => {
-    if (!current || !audio.getAttribute("src")) return;
+    if (IS_ANDROID || !current || !audio.getAttribute("src")) return;
     if (state.wantPlay && audio.paused) audio.play().catch(() => setPlaying(false));
     if (!state.wantPlay && !audio.paused) audio.pause();
   }, [state.wantPlay, current, audio]);
 
   useEffect(() => {
+    if (IS_ANDROID) return;
     audio.volume = volume;
     audio.muted = muted;
   }, [audio, volume, muted]);
 
   const api = useMemo<PlayerApi>(() => {
     const resumeOrPlay = () => {
+      nativeAudio.hapticTap("click");
       dispatch({ type: "play" });
-      if (current && audio.getAttribute("src") && audio.paused) {
+      if (!IS_ANDROID && current && audio.getAttribute("src") && audio.paused) {
         audio.play().catch(() => setPlaying(false));
       }
     };
     const previous = () => {
+      nativeAudio.hapticTap("tick");
+      if (IS_ANDROID) {
+        if (getTime() > RESTART_THRESHOLD_S || !hasPrevious(state)) {
+          clockRef.current = { ...clockRef.current, baseSec: 0, atPerfMs: performance.now() };
+          setTime((prev) => ({ ...prev, time: 0 }));
+          void nativeAudio.seek(0);
+          return;
+        }
+        if (state.pos > 0) {
+          void nativeAudio.previous();
+          return;
+        }
+        dispatch({ type: "previous" });
+        return;
+      }
       if (audio.currentTime > RESTART_THRESHOLD_S || !hasPrevious(state)) {
         audio.currentTime = 0;
         return;
       }
       dispatch({ type: "previous" });
     };
+    const next = () => {
+      nativeAudio.hapticTap("tick");
+      if (IS_ANDROID && state.pos < state.order.length - 1) {
+        void nativeAudio.next();
+        return;
+      }
+      dispatch({ type: "next" });
+    };
     return {
       state, current, playing, assetsReady, markAssetsReady, volume, muted, error,
-      getTime: () => audio.currentTime,
+      getTime,
       canNext: hasNext(state),
       canPrevious: current !== null,
       playList: (items, start, shuffle) => dispatch({ type: "playList", items, start, shuffle }),
       enqueue: (items) => dispatch({ type: "enqueue", items }),
       playAt: (index) => dispatch({ type: "playAt", index }),
-      toggle: () => (playing ? dispatch({ type: "pause" }) : resumeOrPlay()),
+      toggle: () => {
+        if (playing) {
+          nativeAudio.hapticTap("click");
+          dispatch({ type: "pause" });
+        } else {
+          resumeOrPlay();
+        }
+      },
       pause: () => {
         dispatch({ type: "pause" });
-        audio.pause();
+        if (IS_ANDROID) void nativeAudio.pause();
+        else audio.pause();
       },
       stop: () => {
+        nativeAudio.hapticTap("tick");
         dispatch({ type: "pause" });
-        audio.pause();
-        audio.currentTime = 0;
+        if (IS_ANDROID) {
+          clockRef.current = { ...clockRef.current, baseSec: 0, atPerfMs: performance.now(), running: false };
+          setTime((prev) => ({ ...prev, time: 0 }));
+          void nativeAudio.stop();
+        } else {
+          audio.pause();
+          audio.currentTime = 0;
+        }
       },
-      next: () => dispatch({ type: "next" }),
+      next,
       previous,
       seek: (seconds) => {
-        if (Number.isFinite(seconds)) audio.currentTime = seconds;
+        if (!Number.isFinite(seconds)) return;
+        const clamped = Math.max(0, seconds);
+        if (IS_ANDROID) {
+          clockRef.current = { ...clockRef.current, baseSec: clamped, atPerfMs: performance.now() };
+          setTime((prev) => ({ ...prev, time: clamped }));
+          void nativeAudio.seek(clamped);
+        } else {
+          audio.currentTime = clamped;
+        }
       },
       setVolume: (value) => {
         setVolumeState(Math.min(Math.max(value, 0), 1));
         setMuted(false);
       },
       toggleMute: () => setMuted((m) => !m),
-      toggleShuffle: () => dispatch({ type: "toggleShuffle" }),
-      cycleLoop: () => dispatch({ type: "cycleLoop" }),
+      toggleShuffle: () => {
+        nativeAudio.hapticTap("tick");
+        dispatch({ type: "toggleShuffle" });
+      },
+      cycleLoop: () => {
+        nativeAudio.hapticTap("tick");
+        dispatch({ type: "cycleLoop" });
+      },
       remove: (index) => dispatch({ type: "remove", index }),
       insertUpcoming: (items, at) => dispatch({ type: "insertUpcoming", items, at }),
       moveUpcoming: (from, to) => dispatch({ type: "moveUpcoming", from, to }),
       clearUpcoming: () => dispatch({ type: "clearUpcoming" }),
       clear: () => dispatch({ type: "clear" }),
     };
-  }, [state, current, playing, assetsReady, markAssetsReady, volume, muted, error, audio]);
+  }, [state, current, playing, assetsReady, markAssetsReady, volume, muted, error, audio, getTime]);
 
-  // Windows media keys and the system media overlay.
+  // Desktop/Web media keys and system media overlay (Android uses native Media3 MediaSessionService).
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
+    if (IS_ANDROID || !("mediaSession" in navigator)) return;
     const session = navigator.mediaSession;
     session.metadata = current
       ? new MediaMetadata({
@@ -334,12 +595,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       ["stop", api.stop],
       ["nexttrack", api.next],
       ["previoustrack", api.previous],
+      ["seekto", (details) => {
+        if (typeof details.seekTime === "number") api.seek(details.seekTime);
+      }],
     ];
-    for (const [action, handler] of handlers) session.setActionHandler(action, handler);
+    for (const [action, handler] of handlers) {
+      try {
+        session.setActionHandler(action, handler);
+      } catch {
+        // unsupported media session action
+      }
+    }
     return () => {
-      for (const [action] of handlers) session.setActionHandler(action, null);
+      for (const [action] of handlers) {
+        try {
+          session.setActionHandler(action, null);
+        } catch {
+          // ignore
+        }
+      }
     };
-  }, [current, playing, assetsReady, api]);
+  }, [current, playing, assetsReady, api, audio]);
 
   return (
     <PlayerContext.Provider value={api}>

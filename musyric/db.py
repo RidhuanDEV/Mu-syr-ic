@@ -2,6 +2,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +13,9 @@ from . import config, utils
 TrackKey = Tuple[int, int]
 
 _FILENAME_NUMBER_RE = re.compile(r"^(?:(\d+)-)?(\d+) - ")
-_INITIALIZED_DB_PATH: Optional[Path] = None
+# Databases whose schema is ready. A shared server process serves many users, so it is a set, guarded by a lock.
+_initialized_db_paths: Set[Path] = set()
+_init_lock = threading.Lock()
 
 
 def _norm_path(raw: str) -> str:
@@ -162,10 +165,17 @@ def _migrate_tracks_add_duration(db_path: Path) -> None:
 
 def init_db():
     """Initializes the SQLite database schema and migrates older schemas."""
-    global _INITIALIZED_DB_PATH
     db_path = config.get_db_path()
-    if _INITIALIZED_DB_PATH == db_path and db_path.is_file():
+    if db_path in _initialized_db_paths and db_path.is_file():
         return
+    with _init_lock:
+        if db_path in _initialized_db_paths and db_path.is_file():
+            return
+        _create_schema(db_path)
+        _initialized_db_paths.add(db_path)
+
+
+def _create_schema(db_path: Path) -> None:
     _migrate_tracks_add_disc_number(db_path)
     _migrate_tracks_add_duration(db_path)
     with closing(get_connection()) as conn, conn:
@@ -181,7 +191,6 @@ def init_db():
             )
         """)
         conn.execute(_TRACKS_DDL.format(name="tracks"))
-    _INITIALIZED_DB_PATH = db_path
 
 def record_download(
     collection_id: int,

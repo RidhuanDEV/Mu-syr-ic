@@ -1,0 +1,164 @@
+# Server CI/CD. Tests on every push and pull request; on main, build the image once (tag sha-<12>),
+# push it to GHCR and deploy it to the VPS. A weekly run rebuilds with the newest yt-dlp.
+# Deploy needs, in Settings > Environments > production:
+#   secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS
+# The key is restricted on the server to `deploy <sha>` and `rollback` (deploy/swarm/ssh-deploy.sh).
+# Without those secrets the deploy job is skipped with a notice.
+name: Server
+# Runs only in the RidhuanDEV/Mu-syr-ic fork, which owns the server, its image and the VPS; in other copies of
+# the repository (e.g. upstream after a merge) every job is skipped.
+on:
+  push:
+    paths: ["server/**", "musyric/**", "tests/**", "requirements.txt", "deploy/**", ".github/workflows/server.yml"]
+  pull_request:
+    paths: ["server/**", "musyric/**", "tests/**", "requirements.txt", "deploy/**", ".github/workflows/server.yml"]
+  schedule:
+    - cron: "17 3 * * 1" # Mondays: rebuild so yt-dlp keeps up with YouTube
+  workflow_dispatch:
+    inputs:
+      action:
+        description: deploy the current main commit, or roll back to the previous release
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+permissions:
+  contents: read
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  engine:
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic' && (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+
+  server:
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic' && (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only-postgres-password
+        ports: ["15432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 30
+    defaults:
+      run:
+        working-directory: server
+    env:
+      DATABASE_URL: postgres://postgres:ci-only-postgres-password@127.0.0.1:15432/postgres?sslmode=disable
+      MUSIC_TEST_PYTHON: python3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  image:
+    needs: [engine, server]
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.action == 'deploy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: tag
+        run: echo "tag=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/server.Dockerfile
+          push: true
+          # The weekly run must not reuse the cached yt-dlp layer.
+          no-cache: ${{ github.event_name == 'schedule' }}
+          tags: ghcr.io/ridhuandev/musyric-server:${{ steps.tag.outputs.tag }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,scope=server,mode=max
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    concurrency:
+      group: deploy-musyric
+      cancel-in-progress: false
+    steps:
+      - name: Deploy over SSH
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$HOST" ] || [ -z "$SSH_KEY" ]; then
+            echo "::notice::Deploy secrets are not configured; the image was pushed, deploy skipped."
+            exit 0
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # The server's host key is pinned: a different server is refused.
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The short-lived token travels on stdin for a GHCR pull and is logged out right after.
+          printf '%s %s\n' "$ACTOR" "$TOKEN" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes -o ServerAliveInterval=30 "$USER@$HOST" "deploy $GITHUB_SHA"
+      - name: Forget the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
+
+  rollback:
+    if: github.repository == 'RidhuanDEV/Mu-syr-ic' && github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: deploy-musyric
+      cancel-in-progress: false
+    steps:
+      - name: Roll back over SSH
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes "$USER@$HOST" rollback < /dev/null
+      - name: Forget the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

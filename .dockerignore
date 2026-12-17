@@ -1,0 +1,13 @@
+# Allowlist: the server image needs only these. Everything else (desktop app, .venv, local .env files,
+# caches) stays out of the build context.
+*
+!requirements.txt
+!musyric/
+!server/
+musyric/__pycache__
+**/__pycache__
+server/.env
+server/.env.*
+server/data
+server/uploads
+server/bin

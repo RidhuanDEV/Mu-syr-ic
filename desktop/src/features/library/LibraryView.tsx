@@ -10,7 +10,7 @@ import { useToast } from "../../components/ui/Toast";
 import { useI18n } from "../../lib/i18n";
 import { errorText, type Load } from "../../lib/load";
 import { formatTime } from "../../lib/lrc";
-import { request } from "../../lib/sidecar";
+import { request } from "../../lib/engine";
 import { isLibrarySnapshot, isLibraryTrack, listOf, type HistoryEntry, type LibrarySong, type LibraryTrack } from "../../lib/types";
 import { usePlayer } from "../player/PlayerProvider";
 import type { PlayItem } from "../player/queue";
@@ -64,29 +64,32 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
   return (
     <div className="lib-album">
       <div className="lib-album__bar">
-        <Button variant="ghost" onClick={onBack}>← {t("lib.back")}</Button>
+        <Button variant="ghost" onClick={onBack}>
+          <Icon name="chevronLeft" size={18} />
+          <span>{t("lib.back")}</span>
+        </Button>
       </div>
-      <div className="detail__head">
+      <div className="detail__head detail__head--lib">
         {cover ? <img src={convertFileSrc(cover)} alt={t("search.coverAlt", { album: album.album })} width={120} height={120} />
           : <span className="cover-empty" aria-hidden="true"><Icon name="note" size={36} /></span>}
-        <div>
+        <div className="detail__head-text">
           <p className="eyebrow">{t("lib.eyebrow", { n: list.length })}</p>
           <h2>{album.album}</h2>
           <p className="muted">{album.artist}{album.year ? ` · ${album.year}` : ""}</p>
-          <div className="lib-album__actions">
-            <Button variant="primary" disabled={list.length === 0} onClick={() => play(0)}>
-              <Icon name="play" size={18} /> {t("lib.playAlbum")}
-            </Button>
-            <Button disabled={list.length === 0} onClick={() => playNext(toItems(album, list))}>
-              <Icon name="playNext" size={18} /> {t("lib.playNext")}
-            </Button>
-            <Button disabled={list.length === 0} onClick={() => addToQueue(toItems(album, list))}>
-              <Icon name="plus" size={18} /> {t("lib.addQueue")}
-            </Button>
-            {album.folder_path && (
-              <Button variant="ghost" onClick={() => album.folder_path && showFolder(album.folder_path)}>{t("lib.showFolder")}</Button>
-            )}
-          </div>
+        </div>
+        <div className="lib-album__actions">
+          <Button variant="primary" disabled={list.length === 0} onClick={() => play(0)}>
+            <Icon name="play" size={18} /> {t("lib.playAlbum")}
+          </Button>
+          <Button disabled={list.length === 0} onClick={() => playNext(toItems(album, list))}>
+            <Icon name="playNext" size={18} /> {t("lib.playNext")}
+          </Button>
+          <Button disabled={list.length === 0} onClick={() => addToQueue(toItems(album, list))}>
+            <Icon name="plus" size={18} /> {t("lib.addQueue")}
+          </Button>
+          {album.folder_path && (
+            <Button variant="ghost" onClick={() => album.folder_path && showFolder(album.folder_path)}>{t("lib.showFolder")}</Button>
+          )}
         </div>
       </div>
       {tracks.state === "loading" && <p className="muted pad">{t("lib.loadingSongs")}</p>}
@@ -109,8 +112,10 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
                   <span className="lib-track__title">{x.title}</span>
                   {x.has_lyrics && <span className="muted lib-track__tag">{t("lib.lyrics")}</span>}
                 </Button>
-                <IconButton icon="playNext" label={t("lib.playNextTrack", { title: x.title })} onClick={() => playNext(toItems(album, [x]))} />
-                <IconButton icon="plus" label={t("lib.addTrack", { title: x.title })} onClick={() => addToQueue(toItems(album, [x]))} />
+                <span className="lib-track__actions">
+                  <IconButton icon="playNext" label={t("lib.playNextTrack", { title: x.title })} onClick={() => playNext(toItems(album, [x]))} />
+                  <IconButton icon="plus" label={t("lib.addTrack", { title: x.title })} onClick={() => addToQueue(toItems(album, [x]))} />
+                </span>
               </li>
             );
           })}
@@ -129,7 +134,12 @@ const initialMode = (): "albums" | "songs" => {
   }
 };
 
-export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPlayed: () => void }) {
+export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: {
+  refreshKey: number;
+  onPlayed: () => void;
+  backRef?: { current: (() => boolean) | null };
+  offline?: boolean;
+}) {
   const { t, engine } = useI18n();
   const player = usePlayer();
   const { addToQueue, playNext } = useQueueActions();
@@ -146,6 +156,14 @@ export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPl
   const [songs, setSongs] = useState<Load<LibrarySong[]>>({ state: "loading" });
   const [open, setOpen] = useState<HistoryEntry | null>(null);
   const [query, setQuery] = useState("");
+
+  if (backRef) {
+    backRef.current = () => {
+      if (!open) return false;
+      setOpen(null);
+      return true;
+    };
+  }
 
   const load = useCallback(async () => {
     try {
@@ -164,6 +182,13 @@ export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPl
 
   const all = history.state === "ok" ? history.data : [];
   const allSongs = songs.state === "ok" ? songs.data : [];
+  const coverByAlbum = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const s of allSongs) {
+      if (s.cover && !map.has(s.collection_id)) map.set(s.collection_id, s.cover);
+    }
+    return map;
+  }, [allSongs]);
   const shown = useMemo(() => {
     const q = fold(query.trim());
     return q ? all.filter((h) => fold(`${h.album} ${h.artist}`).includes(q)) : all;
@@ -242,23 +267,32 @@ export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPl
           {history.state === "error" && (
             <p className="error" role="alert">{engine(history.message)} <Button variant="ghost" onClick={() => void load()}>{t("lib.retry")}</Button></p>
           )}
-          {history.state === "ok" && all.length === 0 && <p className="muted">{t("lib.empty")}</p>}
+          {history.state === "ok" && all.length === 0 && <p className="muted">{t(offline ? "lib.emptyOffline" : "lib.empty")}</p>}
           {all.length > 0 && shown.length === 0 && (
             <p className="muted">{t("lib.noMatch", { q: query.trim() })} <Button variant="ghost" onClick={() => setQuery("")}>{t("lib.clear")}</Button></p>
           )}
           {shown.length > 0 && (
             <ul className="lib-list">
-              {shown.map((h) => (
-                <li key={h.collection_id}>
-                  <Button variant="row" onClick={() => setOpen(h)}>
-                    <span className="album-row__text">
-                      <span className="album-row__title">{h.album}</span>
-                      <span className="muted">{[h.artist, h.year].filter(Boolean).join(" · ")}</span>
-                    </span>
-                    <span className="badge badge--partial num">{h.downloaded_tracks}/{h.track_count ?? "?"}</span>
-                  </Button>
-                </li>
-              ))}
+              {shown.map((h) => {
+                const thumbCover = coverByAlbum.get(h.collection_id);
+                return (
+                  <li key={h.collection_id}>
+                    <Button variant="row" onClick={() => setOpen(h)}>
+                      {thumbCover ? (
+                        <img className="lib-album-thumb" src={convertFileSrc(thumbCover)} alt="" width={48} height={48} loading="lazy" />
+                      ) : (
+                        <span className="lib-album-thumb lib-song__cover--empty" aria-hidden="true"><Icon name="note" size={20} /></span>
+                      )}
+                      <span className="album-row__text">
+                        <span className="album-row__title">{h.album}</span>
+                        <span className="muted">{[h.artist, h.year].filter(Boolean).join(" · ")}</span>
+                      </span>
+                      <span className="badge badge--partial num">{h.downloaded_tracks}/{h.track_count ?? "?"}</span>
+                      <span className="row-chevron" aria-hidden="true"><Icon name="chevronRight" size={18} /></span>
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </>
@@ -268,7 +302,7 @@ export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPl
           {songs.state === "error" && (
             <p className="error" role="alert">{engine(songs.message)} <Button variant="ghost" onClick={() => void load()}>{t("lib.retry")}</Button></p>
           )}
-          {songs.state === "ok" && allSongs.length === 0 && <p className="muted">{t("lib.empty")}</p>}
+          {songs.state === "ok" && allSongs.length === 0 && <p className="muted">{t(offline ? "lib.emptyOffline" : "lib.empty")}</p>}
           {allSongs.length > 0 && shownSongs.length === 0 && (
             <p className="muted">{t("lib.noMatch", { q: query.trim() })} <Button variant="ghost" onClick={() => setQuery("")}>{t("lib.clear")}</Button></p>
           )}
@@ -305,8 +339,10 @@ export function LibraryView({ refreshKey, onPlayed }: { refreshKey: number; onPl
                             {s.has_lyrics && <span className="muted lib-track__tag">{t("lib.lyrics")}</span>}
                             <span className="num lib-row__time">{s.duration ? formatTime(s.duration) : ""}</span>
                           </Button>
-                          <IconButton icon="playNext" label={t("lib.playNextTrack", { title: s.title })} onClick={() => playNext(songsToItems([s]))} />
-                          <IconButton icon="plus" label={t("lib.addTrack", { title: s.title })} onClick={() => addToQueue(songsToItems([s]))} />
+                          <span className="lib-track__actions">
+                            <IconButton icon="playNext" label={t("lib.playNextTrack", { title: s.title })} onClick={() => playNext(songsToItems([s]))} />
+                            <IconButton icon="plus" label={t("lib.addTrack", { title: s.title })} onClick={() => addToQueue(songsToItems([s]))} />
+                          </span>
                         </li>
                       );
                     })}

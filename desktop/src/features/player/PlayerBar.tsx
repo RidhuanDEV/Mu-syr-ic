@@ -29,12 +29,24 @@ function SeekBar() {
   );
 }
 
+function MiniProgress() {
+  const { current } = usePlayer();
+  const { time, duration } = usePlayerTime();
+  const pct = current && duration > 0 ? Math.min(Math.max((time / duration) * 100, 0), 100) : 0;
+  return (
+    <span className="player__mini-progress" aria-hidden="true">
+      <span className="player__mini-progress-fill" style={{ width: `${pct.toFixed(2)}%` }} />
+    </span>
+  );
+}
+
 type Props = {
   nowPlayingOpen: boolean;
   queueExpanded: boolean;
   onNowPlaying: () => void;
   onQueue: () => void;
-  onMiniMode: () => void;
+  /** Omitted on phones, which have no separate mini-player window. */
+  onMiniMode?: () => void;
 };
 
 export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue, onMiniMode }: Props) {
@@ -86,6 +98,7 @@ export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue
 
   return (
     <footer className="player" aria-label={t("player.label")} data-tour="player">
+      <MiniProgress />
       {current ? (
         <Button variant="row" onClick={onNowPlaying} aria-label={t("player.open", { title: current.title })}>
           {coverSrc && !coverError ? (
@@ -136,7 +149,7 @@ export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue
       <div className="player__side">
         <IconButton icon="lyrics" label={t("player.nowPlaying")} pressed={nowPlayingOpen} disabled={!current} onClick={onNowPlaying} />
         <IconButton icon="queue" label={t("player.queue", { n: waiting })} pressed={queueExpanded} onClick={onQueue} />
-        <IconButton icon="miniPlayer" label={t("player.miniMode")} onClick={onMiniMode} />
+        {onMiniMode && <IconButton icon="miniPlayer" label={t("player.miniMode")} onClick={onMiniMode} />}
         <IconButton icon={p.muted || p.volume === 0 ? "muted" : "volume"} label={t(p.muted ? "player.unmute" : "player.mute")}
           pressed={p.muted} onClick={p.toggleMute} />
         <div className="player__volume">

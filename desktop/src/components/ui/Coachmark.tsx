@@ -82,21 +82,24 @@ export function Coachmark({ target, title, children, step, total, onBack, onNext
     }
   }
 
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const width = Math.min(CARD_WIDTH, vw - 32);
-  let top = (vh - cardHeight) / 2;
+  const vw = window.visualViewport?.width ?? window.innerWidth;
+  const vh = window.visualViewport?.height ?? window.innerHeight;
+  const edge = vw <= 720 ? 12 : 16;
+  const topEdge = vw <= 720 ? 48 : 16;
+  const bottomEdge = vw <= 720 ? 24 : 16;
+  const width = Math.min(CARD_WIDTH, vw - edge * 2);
+  let top = Math.max(topEdge, (vh - cardHeight) / 2);
   let left = (vw - width) / 2;
   if (rect) {
     const below = rect.top + rect.height + GAP;
     const above = rect.top - GAP - cardHeight;
-    if (below + cardHeight <= vh - 16) top = below;
-    else if (above >= 16) top = above;
-    else top = Math.min(Math.max(rect.top, 16), vh - cardHeight - 16);
-    left = Math.min(Math.max(rect.left, 16), vw - width - 16);
-    if (top !== below && top !== above) {
-      // Neither above nor below fits: sit beside the target.
-      left = rect.left + rect.width + GAP + width <= vw - 16 ? rect.left + rect.width + GAP : Math.max(16, rect.left - GAP - width);
+    if (below + cardHeight <= vh - bottomEdge) top = below;
+    else if (above >= topEdge) top = above;
+    else top = Math.min(Math.max(rect.top, topEdge), Math.max(topEdge, vh - cardHeight - bottomEdge));
+    left = Math.min(Math.max(rect.left, edge), vw - width - edge);
+    if (top !== below && top !== above && vw > 720) {
+      // Neither above nor below fits: sit beside the target on wider screens.
+      left = rect.left + rect.width + GAP + width <= vw - edge ? rect.left + rect.width + GAP : Math.max(edge, rect.left - GAP - width);
     }
   }
 

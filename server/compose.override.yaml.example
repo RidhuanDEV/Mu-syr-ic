@@ -1,0 +1,5 @@
+services:
+  app:
+    ports: !override ["127.0.0.1:5180:8080"]
+  postgres:
+    ports: !override ["127.0.0.1:55433:5432"]

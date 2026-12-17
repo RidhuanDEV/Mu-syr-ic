@@ -6,7 +6,7 @@ import { Marquee } from "../../components/ui/Marquee";
 import { Slider } from "../../components/ui/Slider";
 import { useI18n } from "../../lib/i18n";
 import { activeLineIndex, formatTime, lrcOffsetSeconds, parseLrc } from "../../lib/lrc";
-import { request } from "../../lib/sidecar";
+import { request } from "../../lib/engine";
 import { isLyrics } from "../../lib/types";
 import { DEFAULT_MINI_ACCENT, extractCoverAccent } from "./coverColor";
 import { LEAD_SECONDS, readSongOffsetMs } from "./lyricsState";

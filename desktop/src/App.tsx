@@ -18,11 +18,15 @@ import { progressKey, SearchView } from "./features/search/SearchView";
 import type { TrackProgress } from "./features/search/TrackRow";
 import { SettingsView } from "./features/settings/SettingsView";
 import { I18nProvider, useI18n, type MessageKey, type Translate } from "./lib/i18n";
-import { connect, request } from "./lib/sidecar";
+import { connect, IS_PHONE, request, SERVER_MODE } from "./lib/engine";
+import { hapticTap, IS_ANDROID, minimizeApp, onAndroidBack } from "./lib/nativeAudio";
+import { isOfflineMode, onOfflineModeChange } from "./lib/remote";
+import { ServerGate } from "./features/account/ServerGate";
 import { isObject, isQueueJob, isSettings, listOf, type DownloadSummary, type QueueJob, type Settings } from "./lib/types";
 import "./App.css";
 
 type Engine = "starting" | "ready" | "stopped";
+type StatusKind = Engine | "offline";
 type Tab = "search" | "downloads" | "library" | "settings" | "guide";
 type View = Tab | "nowplaying";
 
@@ -43,9 +47,10 @@ const initialTrayExpanded = (): boolean => {
   }
 };
 
-const ENGINE_TEXT: Record<Engine, MessageKey> = {
+const ENGINE_TEXT: Record<StatusKind, MessageKey> = {
   starting: "engine.starting",
   ready: "engine.ready",
+  offline: "engine.offline",
   stopped: "engine.stopped",
 };
 
@@ -56,7 +61,7 @@ export default function App() {
     <I18nProvider>
       <Toasts>
         <PlayerProvider>
-          <Shell />
+          {SERVER_MODE ? <ServerGate><Shell /></ServerGate> : <Shell />}
         </PlayerProvider>
       </Toasts>
     </I18nProvider>
@@ -81,10 +86,11 @@ function Shell() {
   const { t, engine: engineText } = useI18n();
   const notify = useToast();
   const { markAssetsReady } = usePlayer();
+  const [offline, setOffline] = useState<boolean>(() => SERVER_MODE && isOfflineMode());
   const [engine, setEngine] = useState<Engine>("starting");
-  const [view, setView] = useState<View>("search");
-  const [lastTab, setLastTab] = useState<Tab>("search");
-  const [libraryVisited, setLibraryVisited] = useState(false);
+  const [view, setView] = useState<View>(() => (SERVER_MODE && isOfflineMode() ? "library" : "search"));
+  const [lastTab, setLastTab] = useState<Tab>(() => (SERVER_MODE && isOfflineMode() ? "library" : "search"));
+  const [libraryVisited, setLibraryVisited] = useState<boolean>(() => SERVER_MODE && isOfflineMode());
   const [jobs, setJobs] = useState<QueueJob[]>([]);
   const [progress, setProgress] = useState<ReadonlyMap<string, TrackProgress>>(new Map());
   const [lastSummary, setLastSummary] = useState<DownloadSummary | null>(null);
@@ -105,11 +111,28 @@ function Shell() {
   jobsRef.current = jobs;
   const finishedRef = useRef<(s: DownloadSummary) => void>(() => undefined);
   const stoppedRef = useRef<() => void>(() => undefined);
-  const [touring, setTouring] = useState(() => !walkthroughSeen());
+  const [touring, setTouring] = useState(() => !(SERVER_MODE && isOfflineMode()) && !walkthroughSeen());
+
+  useEffect(() => {
+    if (!SERVER_MODE) return;
+    return onOfflineModeChange(setOffline);
+  }, []);
+
+  useEffect(() => {
+    if (!offline) return;
+    setTouring(false);
+    setJobs([]);
+    setProgress(new Map());
+    setLastSummary(null);
+    setLibraryVisited(true);
+    setView((prev) => (prev === "search" || prev === "downloads" ? "library" : prev));
+    setLastTab((prev) => (prev === "search" || prev === "downloads" ? "library" : prev));
+  }, [offline]);
 
   useEffect(() => {
     let disconnect: (() => void) | undefined;
     let cancelled = false;
+    setEngine("starting");
     connect({
       onTrack: (e) => setProgress((prev) =>
         new Map(prev).set(progressKey(e.collection_id, e.disc, e.track), { stage: e.stage, detail: e.detail })),
@@ -143,7 +166,7 @@ function Shell() {
       cancelled = true;
       disconnect?.();
     };
-  }, []);
+  }, [offline]);
 
   useEffect(() => {
     if (settings?.music_dir) {
@@ -153,10 +176,53 @@ function Shell() {
   }, [settings?.music_dir, markAssetsReady]);
 
   const openTab = useCallback((tab: Tab) => {
+    hapticTap("tick");
     setView(tab);
     setLastTab(tab);
     if (tab === "library") setLibraryVisited(true);
   }, []);
+  const searchBackRef = useRef<(() => boolean) | null>(null);
+  const libraryBackRef = useRef<(() => boolean) | null>(null);
+  const backStateRef = useRef({ touring, trayExpanded, view, lastTab, offline });
+  backStateRef.current = { touring, trayExpanded, view, lastTab, offline };
+
+  useEffect(() => {
+    if (!IS_ANDROID) return;
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void onAndroidBack(() => {
+      const s = backStateRef.current;
+      if (s.touring) {
+        setTouring(false);
+        return;
+      }
+      if (s.trayExpanded) {
+        setTrayExpanded(false);
+        return;
+      }
+      if (s.view === "nowplaying") {
+        setView(s.lastTab);
+        return;
+      }
+      if (s.view === "search" && searchBackRef.current?.()) return;
+      if (s.view === "library" && libraryBackRef.current?.()) return;
+      const homeTab: Tab = s.offline ? "library" : "search";
+      if (s.view !== homeTab) {
+        openTab(homeTab);
+        return;
+      }
+      minimizeApp();
+    }).then((listener) => {
+      if (!listener) return;
+      if (!alive) void listener.unregister();
+      else unlisten = () => void listener.unregister();
+    }).catch(() => undefined);
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [openTab]);
+
   finishedRef.current = (s) => {
     const album = jobsRef.current.find((j) => j.job_id === s.job_id)?.album ?? "";
     const toast = summaryToast(s, album, t, engineText);
@@ -195,7 +261,7 @@ function Shell() {
       const target = e.target;
       const typing = target instanceof HTMLElement &&
         (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
-      if (typing) return;
+      if (typing || IS_PHONE) return;
       if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "m") {
         e.preventDefault();
         if (miniMode) exitMiniMode();
@@ -211,10 +277,13 @@ function Shell() {
 
   const activeJobs = jobs.filter((j) => j.state === "queued" || j.state === "running").length;
   const ready = engine === "ready";
+  const visibleTabs = offline ? TABS.filter((tab) => tab.id !== "search" && tab.id !== "downloads") : TABS;
+  const statusKind: StatusKind = offline && engine !== "stopped" ? "offline" : engine;
   const replayTour = useCallback(() => {
+    if (offline) return;
     openTab("search");
     setTouring(true);
-  }, [openTab]);
+  }, [offline, openTab]);
   // Steps 1-3 point at the Search page; keep it open while the tour runs.
   const onTourStep = useCallback((step: number) => {
     if (step < 3) openTab("search");
@@ -222,50 +291,61 @@ function Shell() {
 
   return (
     <>
-      <div className="app" data-view={view} hidden={miniMode}>
+      <div className="app" data-view={view} data-offline={offline || undefined} hidden={miniMode}>
         <header className="topbar">
           <h1 className="brand">Mu(syr)ic</h1>
           <nav className="tabs" aria-label={t("nav.sections")}>
-            {TABS.map((tab) => (
+            {visibleTabs.map((tab) => (
               <Button key={tab.id} variant="ghost" aria-current={view === tab.id ? "page" : undefined}
                 data-tour={tab.id === "library" ? "library-tab" : undefined}
                 disabled={!ready && tab.id !== "guide" && tab.id !== "settings"} onClick={() => openTab(tab.id)}>
-                <Icon name={tab.icon} size={18} />
+                <span className="tabs__icon">
+                  <Icon name={tab.icon} size={20} />
+                  {tab.id === "downloads" && activeJobs > 0 && (
+                    <span className="tab-count num" aria-label={t("nav.activeCount", { n: activeJobs })}>{activeJobs}</span>
+                  )}
+                </span>
                 <span className="tabs__label">{t(tab.label)}</span>
-                {tab.id === "downloads" && activeJobs > 0 && (
-                  <span className="tab-count num" aria-label={t("nav.activeCount", { n: activeJobs })}>{activeJobs}</span>
-                )}
               </Button>
             ))}
           </nav>
-          <p className={`engine engine--${engine}`} role="status">{t(ENGINE_TEXT[engine])}</p>
+          <p className={`engine engine--${statusKind}`} role="status">{t(ENGINE_TEXT[statusKind])}</p>
         </header>
 
         <div className="content">
           <div className="content__main">
             {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
-            <div className="content__view" hidden={view !== "search"}>
-              <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} />
-            </div>
-            {libraryVisited && (
-              <div className="content__view" hidden={view !== "library"}>
-                <LibraryView refreshKey={libraryRefresh} onPlayed={() => setView("nowplaying")} />
+            {!offline && (
+              <div className="content__view" hidden={view !== "search"}>
+                <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} backRef={searchBackRef} />
               </div>
             )}
-            {view === "downloads" && <DownloadsView jobs={jobs} />}
-            {view === "settings" && <SettingsView settings={settings} downloadsActive={activeJobs > 0} onReplayTour={replayTour} />}
-            {view === "guide" && <GuideView onReplayTour={replayTour} />}
-            {view === "nowplaying" && <NowPlayingView onBack={() => setView(lastTab)} />}
+            {libraryVisited && (
+              <div className="content__view" hidden={view !== "library"}>
+                <LibraryView refreshKey={libraryRefresh} offline={offline} onPlayed={() => setView("nowplaying")} backRef={libraryBackRef} />
+              </div>
+            )}
+            {!offline && view === "downloads" && <DownloadsView jobs={jobs} />}
+            {view === "settings" && <SettingsView settings={settings} downloadsActive={activeJobs > 0} offline={offline} onReplayTour={replayTour} />}
+            {view === "guide" && <GuideView onReplayTour={replayTour} offline={offline} />}
+            {view === "nowplaying" && (
+              <NowPlayingView
+                onBack={() => setView(lastTab)}
+                queueExpanded={trayExpanded}
+                onQueue={() => setTrayExpanded(!trayExpanded)}
+                offline={offline}
+              />
+            )}
           </div>
         </div>
 
         <div className="dock">
           <QueueTray expanded={trayExpanded} onExpandedChange={setTrayExpanded} />
           <PlayerBar nowPlayingOpen={view === "nowplaying"} queueExpanded={trayExpanded}
-            onNowPlaying={toggleNowPlaying} onQueue={() => setTrayExpanded(!trayExpanded)} onMiniMode={enterMiniMode} />
+            onNowPlaying={toggleNowPlaying} onQueue={() => setTrayExpanded(!trayExpanded)} onMiniMode={IS_PHONE ? undefined : enterMiniMode} />
         </div>
 
-        {touring && <Walkthrough engineReady={ready} onDone={() => setTouring(false)} onStepChange={onTourStep} />}
+        {touring && !offline && <Walkthrough engineReady={ready} onDone={() => setTouring(false)} onStepChange={onTourStep} />}
       </div>
       {miniMode && <MiniPlayerView onExpand={exitMiniMode} onClose={closeApp} />}
     </>

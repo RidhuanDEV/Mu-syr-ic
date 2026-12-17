@@ -1,8 +1,12 @@
 import os
+import time
 import requests
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Optional, List
+from typing import Any, Dict, Iterator, Optional, List
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 
 @dataclass
 class TrackInfo:
@@ -20,19 +24,122 @@ class ItunesError(RuntimeError):
     pass
 
 ITUNES_TIMEOUT = (4, 8)
+# Connecting is retried: some networks (e.g. a VPS with no IPv6) sometimes fail to reach one of Apple's
+# edge addresses, and the next attempt usually lands on a working one. A GET is safe to repeat.
+ITUNES_CONNECT_ATTEMPTS = 3
+ITUNES_RETRY_DELAYS = (0.4, 1.0)
 ITUNES_NETWORK_ERROR = "Could not reach iTunes. Check your internet connection or DNS and try again."
 ITUNES_TIMEOUT_ERROR = "iTunes took too long to respond. Try again."
 ITUNES_RATE_LIMIT_ERROR = "iTunes is temporarily limiting requests. Wait a moment and try again."
 ITUNES_SERVER_ERROR = "iTunes returned a temporary server error. Try again."
 
-def _itunes_get(url: str, params: dict) -> Optional[dict]:
-    """Performs an iTunes API GET request, failing fast on network/rate-limit/server errors."""
+_DNS_FAILURE_MARKERS = ("getaddrinfo", "name or service not known", "name resolution", "nodename nor servname")
+
+
+def _is_dns_failure(err: BaseException) -> bool:
+    """True when the name could not be resolved: the device is most likely offline, so do not wait."""
+    seen: List[BaseException] = []
+    current: Optional[BaseException] = err
+    while current is not None and current not in seen:
+        seen.append(current)
+        if type(current).__name__ == "NameResolutionError":
+            return True
+        reason = getattr(current, "reason", None)
+        current = reason if isinstance(reason, BaseException) else (current.__cause__ or current.__context__)
+    text = " ".join(str(e) for e in seen).lower()
+    return any(marker in text for marker in _DNS_FAILURE_MARKERS)
+
+
+# --- iTunes answers fetched by someone else -------------------------------------------------------------
+# A server shares one IP between all its users, and Apple allows about 20 Search API calls per minute per IP.
+# In server mode the phone asks iTunes itself and sends the answers along; the engine runs exactly the same
+# search logic on them. When it needs an answer it was not given, it raises ItunesNeeded with the request's
+# key, the phone fetches https://itunes.apple.com/<key>, and the request is repeated with that answer added.
+# Without provided_responses() (desktop app, CLI) the engine asks iTunes itself, as before.
+
+class ItunesNeeded(Exception):
+    """The engine needs the iTunes answer for `key` (e.g. "search?entity=album&term=x")."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(f"iTunes answer needed: {key}")
+        self.key = key
+
+
+_provided: ContextVar[Optional[Dict[str, Any]]] = ContextVar("musyric_itunes_answers", default=None)
+MAX_PROVIDED_TEXT = 500  # cap on any text field taken from a provided answer
+
+
+def itunes_key(url: str, params: dict) -> str:
+    """Stable key of an iTunes request: "<search|lookup>?<sorted query>"."""
+    path = urlsplit(url).path.strip("/")
+    return f"{path}?{urlencode(sorted((k, str(v)) for k, v in params.items()))}"
+
+
+@contextmanager
+def provided_responses(answers: Dict[str, Any]) -> Iterator[None]:
+    """Serve iTunes requests from `answers` ({key: {"status": int, "body": object|null}}) in this context."""
+    token = _provided.set(answers)
     try:
-        response = requests.get(url, params=params, timeout=ITUNES_TIMEOUT)
-    except requests.Timeout as err:
-        raise ItunesError(ITUNES_TIMEOUT_ERROR) from err
-    except requests.RequestException as err:
-        raise ItunesError(ITUNES_NETWORK_ERROR) from err
+        yield
+    finally:
+        _provided.reset(token)
+
+
+def _clean_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: (v[:MAX_PROVIDED_TEXT] if isinstance(v, str) else v) for k, v in item.items() if isinstance(k, str)}
+
+
+def _from_provided(value: Any) -> Optional[dict]:
+    """Same outcomes as a live request, from an answer the caller fetched (untrusted: shape is checked)."""
+    if not isinstance(value, dict) or not isinstance(value.get("status"), int) or isinstance(value.get("status"), bool):
+        raise ItunesError(ITUNES_SERVER_ERROR)
+    status = value["status"]
+    if status == 0:
+        raise ItunesError(ITUNES_NETWORK_ERROR)
+    if status in (403, 429):
+        raise ItunesError(ITUNES_RATE_LIMIT_ERROR)
+    if status >= 500:
+        raise ItunesError(ITUNES_SERVER_ERROR)
+    if status != 200:
+        return None
+    body = value.get("body")
+    if not isinstance(body, dict):
+        raise ItunesError(ITUNES_SERVER_ERROR)
+    results = body.get("results")
+    items = [_clean_item(r) for r in results if isinstance(r, dict)] if isinstance(results, list) else []
+    return {"resultCount": len(items), "results": items}
+
+
+def _itunes_get(url: str, params: dict) -> Optional[dict]:
+    provided = _provided.get()
+    if provided is not None:
+        key = itunes_key(url, params)
+        if key not in provided:
+            raise ItunesNeeded(key)
+        return _from_provided(provided[key])
+    return _itunes_fetch(url, params)
+
+
+def _itunes_fetch(url: str, params: dict) -> Optional[dict]:
+    """Performs an iTunes API GET request. A failed connection to a resolved address is retried a few
+    times; DNS failures (offline), rate limits, server errors and slow answers fail fast."""
+    response = None
+    for attempt in range(ITUNES_CONNECT_ATTEMPTS):
+        try:
+            response = requests.get(url, params=params, timeout=ITUNES_TIMEOUT)
+            break
+        except (requests.ConnectionError, requests.ConnectTimeout) as err:
+            if attempt + 1 < ITUNES_CONNECT_ATTEMPTS and not _is_dns_failure(err):
+                time.sleep(ITUNES_RETRY_DELAYS[min(attempt, len(ITUNES_RETRY_DELAYS) - 1)])
+                continue
+            message = ITUNES_TIMEOUT_ERROR if isinstance(err, requests.Timeout) else ITUNES_NETWORK_ERROR
+            raise ItunesError(message) from err
+        except requests.Timeout as err:
+            raise ItunesError(ITUNES_TIMEOUT_ERROR) from err
+        except requests.RequestException as err:
+            raise ItunesError(ITUNES_NETWORK_ERROR) from err
+    if response is None:
+        raise ItunesError(ITUNES_NETWORK_ERROR)
 
     if response.status_code in (403, 429):
         raise ItunesError(ITUNES_RATE_LIMIT_ERROR)
@@ -224,19 +331,34 @@ def get_tracks(collection_id: int) -> List[TrackInfo]:
 
     return []
 
+MAX_COVER_BYTES = 10 * 1024 * 1024
+
+
+def is_artwork_url(url: str) -> bool:
+    """iTunes artwork is served over https from *.mzstatic.com. The album (and so this URL) can come from a
+    client of the server, so anything else is refused: the engine must not fetch internal or arbitrary URLs."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and parts.port in (None, 443) and host.endswith(".mzstatic.com")
+
+
 def download_cover_art(url: str, output_path: Path) -> bool:
     """Downloads the cover art to the specified path."""
-    if not url:
+    if not url or not is_artwork_url(url):
         return False
-        
+
     # Write to a side file and rename at the end: a cut-off download must not leave a broken
     # cover.jpg behind, because the caller skips the download whenever cover.jpg exists.
     part_path = output_path.with_name(output_path.name + ".part")
     try:
-        with requests.get(url, stream=True, timeout=(10, 30)) as response:
+        with requests.get(url, stream=True, timeout=(10, 30), allow_redirects=False) as response:
             response.raise_for_status()
+            written = 0
             with open(part_path, 'wb') as f:
                 for chunk in response.iter_content(chunk_size=8192):
+                    written += len(chunk)
+                    if written > MAX_COVER_BYTES:
+                        raise OSError("cover art is too large")
                     f.write(chunk)
         os.replace(part_path, output_path)
         return True

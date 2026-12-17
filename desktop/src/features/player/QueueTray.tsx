@@ -25,6 +25,7 @@ export function QueueTray({ expanded, onExpandedChange }: Props) {
 
   return (
     <section className="tray" data-expanded={expanded || undefined} aria-label={t("queue.aria")} data-tour="queue">
+      {expanded && <span className="tray__handle" aria-hidden="true" />}
       <div className="tray__head">
         <IconButton icon={expanded ? "chevronDown" : "chevronUp"} label={t(expanded ? "queue.collapse" : "queue.expand")}
           aria-expanded={expanded} aria-controls={listId} onClick={() => onExpandedChange(!expanded)} />

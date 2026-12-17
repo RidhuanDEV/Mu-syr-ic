@@ -1,12 +1,63 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 import json
 import os
-from typing import Optional
+from typing import Iterator, Optional
 
 # Default output directory: ~/Music
 DEFAULT_MUSIC_DIR = Path.home() / "Music"
 DEFAULT_DATA_DIR = Path.home() / ".musyric"
+
+# The server runs the engine for many users. Their folders come either from the environment of a per-user
+# process (MUSYRIC_DATA_DIR / MUSYRIC_MUSIC_DIR) or, in a shared process, from user_folders() below, which
+# scopes them to the current thread or task. A forced music folder wins over the saved setting, so a user
+# cannot point the engine at another user's files. With neither set (desktop app) nothing changes.
+_ENV_DATA_DIR = os.getenv("MUSYRIC_DATA_DIR", "").strip()
+if _ENV_DATA_DIR:
+    DEFAULT_DATA_DIR = Path(_ENV_DATA_DIR)
+
+
+@dataclass(frozen=True)
+class UserFolders:
+    data_dir: Path   # history database, settings, cookies
+    music_dir: Path  # downloaded albums
+
+
+_user_folders: ContextVar[Optional[UserFolders]] = ContextVar("musyric_user_folders", default=None)
+
+
+@contextmanager
+def user_folders(data_dir: Path, music_dir: Path) -> Iterator[UserFolders]:
+    """Runs the enclosed engine calls for one user (thread- and task-local; both paths must be absolute)."""
+    if not data_dir.is_absolute() or not music_dir.is_absolute():
+        raise ValueError("user folders must be absolute paths")
+    folders = UserFolders(data_dir=data_dir, music_dir=music_dir)
+    token = _user_folders.set(folders)
+    try:
+        yield folders
+    finally:
+        _user_folders.reset(token)
+
+
+def data_dir() -> Path:
+    """Folder for the history database, settings and cookies of the current user."""
+    scoped = _user_folders.get()
+    return scoped.data_dir if scoped is not None else DEFAULT_DATA_DIR
+
+
+def forced_music_dir() -> Optional[Path]:
+    scoped = _user_folders.get()
+    if scoped is not None:
+        return scoped.music_dir
+    raw = os.getenv("MUSYRIC_MUSIC_DIR", "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        raise ValueError("MUSYRIC_MUSIC_DIR must be an absolute path")
+    return path
 
 # File format settings
 AUDIO_FORMAT = "m4a"
@@ -28,7 +79,7 @@ class Settings:
 
 
 def _settings_path() -> Path:
-    return DEFAULT_DATA_DIR / SETTINGS_FILE_NAME
+    return data_dir() / SETTINGS_FILE_NAME
 
 
 def validate_music_dir(raw: str) -> Path:
@@ -63,16 +114,19 @@ def load_settings() -> Settings:
                 pass
         if data.get("quality") in QUALITIES:
             quality = data["quality"]
-    return Settings(music_dir=music_dir, quality=quality)
+    forced = forced_music_dir()
+    return Settings(music_dir=forced or music_dir, quality=quality)
 
 
 def save_settings(music_dir: Optional[str] = None, quality: Optional[str] = None) -> Settings:
     current = load_settings()
+    if music_dir is not None and forced_music_dir() is not None:
+        raise ValueError("The music folder is managed by the server.")
     new_dir = validate_music_dir(music_dir) if music_dir is not None else current.music_dir
     if quality is not None and quality not in QUALITIES:
         raise ValueError(f"Quality must be one of {', '.join(QUALITIES)} kbps.")
     settings = Settings(music_dir=new_dir, quality=quality or current.quality)
-    DEFAULT_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    data_dir().mkdir(parents=True, exist_ok=True)
     part = _settings_path().with_suffix(".json.part")
     part.write_text(json.dumps({"music_dir": str(settings.music_dir), "quality": settings.quality}),
                     encoding="utf-8")
@@ -90,18 +144,19 @@ def get_audio_quality() -> str:
 
 def get_db_path() -> Path:
     """Returns the SQLite database path."""
-    DEFAULT_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    return DEFAULT_DATA_DIR / "history.db"
+    folder = data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "history.db"
 
 def get_cookies_path() -> Optional[Path]:
-    """Returns path to a Netscape cookies.txt file if configured or present in DEFAULT_DATA_DIR."""
+    """Returns path to a Netscape cookies.txt file if configured or present in the user's data folder."""
     env_path = os.getenv("MUSYRIC_COOKIES")
     if env_path:
         p = Path(env_path.strip())
         if p.is_file():
             return p
 
-    default_cookies = DEFAULT_DATA_DIR / "cookies.txt"
+    default_cookies = data_dir() / "cookies.txt"
     if default_cookies.is_file():
         return default_cookies
 

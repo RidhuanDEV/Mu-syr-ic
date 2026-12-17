@@ -318,7 +318,7 @@ def download_audio(url: str, output_path: Path, trim_offtopic: bool = False) -> 
                 if "sign in to confirm" in err_lower or "not a bot" in err_lower:
                     print(
                         "YouTube requires authentication cookies. "
-                        f"Place a Netscape cookies.txt at {config.DEFAULT_DATA_DIR / 'cookies.txt'} "
+                        f"Place a Netscape cookies.txt at {config.data_dir() / 'cookies.txt'} "
                         "or set MUSYRIC_COOKIES / MUSYRIC_COOKIES_BROWSER."
                     )
                     return False
