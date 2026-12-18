@@ -151,9 +151,13 @@ jobs:
             --title "Musyric for Android $VERSION_NAME" \
             --notes "Install: open this page on your phone, download Musyric-android.apk or update directly inside the app. Universal ARM APK (32-bit armeabi-v7a + 64-bit arm64-v8a) supporting Android 6.0+."
       - name: Notify server update cache (optional)
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.sign.outputs.signed == 'true' && secrets.UPDATES_WEBHOOK_URL != '' && secrets.UPDATES_REFRESH_SECRET != ''
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.sign.outputs.signed == 'true'
         env:
           WEBHOOK_URL: ${{ secrets.UPDATES_WEBHOOK_URL }}
           REFRESH_SECRET: ${{ secrets.UPDATES_REFRESH_SECRET }}
         run: |
+          if [ -z "$WEBHOOK_URL" ] || [ -z "$REFRESH_SECRET" ]; then
+            echo "::notice::Update cache webhook secrets are not configured; skipping cache refresh."
+            exit 0
+          fi
           curl -fsS --max-time 10 -X POST -H "X-Update-Refresh-Secret: $REFRESH_SECRET" "${WEBHOOK_URL%/}/api/updates/refresh" || echo "::warning::Could not refresh server update cache"

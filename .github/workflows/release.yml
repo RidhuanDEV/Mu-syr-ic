@@ -131,11 +131,14 @@ jobs:
           generate_release_notes: true
 
       - name: Notify server update cache (optional)
-        if: ${{ secrets.UPDATES_WEBHOOK_URL != '' && secrets.UPDATES_REFRESH_SECRET != '' }}
         env:
           WEBHOOK_URL: ${{ secrets.UPDATES_WEBHOOK_URL }}
           REFRESH_SECRET: ${{ secrets.UPDATES_REFRESH_SECRET }}
         run: |
+          if (-not $env:WEBHOOK_URL -or -not $env:REFRESH_SECRET) {
+            Write-Host "::notice::Update cache webhook secrets are not configured; skipping cache refresh."
+            exit 0
+          }
           try {
             Invoke-RestMethod -Method Post -Uri "$($env:WEBHOOK_URL.TrimEnd('/'))/api/updates/refresh" -Headers @{ "X-Update-Refresh-Secret" = $env:REFRESH_SECRET } -TimeoutSec 10
           } catch {
