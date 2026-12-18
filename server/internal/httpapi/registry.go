@@ -83,6 +83,8 @@ var Definitions = []Endpoint{
 	// Music: every route acts on the caller's own folder and jobs only (user id from the token).
 	{"music.albums", "GET", "/api/music/albums", "music", "Search an artist's albums", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
 	{"music.albums.search", "POST", "/api/music/albums/search", "music", "Search an artist's albums with iTunes answers from the app", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
+	{"music.albums.searchByTitle", "POST", "/api/music/albums/search-title", "music", "Search albums by album title with iTunes answers from the app", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
+	{"music.songs.search", "POST", "/api/music/songs/search", "music", "Search songs by title with iTunes answers from the app", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
 	{"music.tracks", "POST", "/api/music/tracks", "music", "List an album's tracks", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},
 	{"music.download.create", "POST", "/api/music/downloads", "music", "Queue an album download", "", false, AuditNone, CacheOff, RateInternal, 201, AuditUnsupported},
 	{"music.download.list", "GET", "/api/music/downloads", "music", "List my downloads", "", false, AuditNone, CacheOff, RateInternal, 200, AuditRead},

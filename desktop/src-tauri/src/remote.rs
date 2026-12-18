@@ -713,6 +713,7 @@ pub struct LocalScanTrack {
     title: String,
     cover: Option<String>,
     has_lyrics: bool,
+    size_bytes: u64,
 }
 
 /// Parses "01 - Title" or "2-03 - Title" (the layout written by the Musyric engine) into (disc, track, title).
@@ -785,6 +786,7 @@ fn scan_local_dir(music_dir: &Path) -> Vec<LocalScanTrack> {
                     .unwrap_or(&file_name);
                 let (disc, track, title) = parse_track_filename(stem);
                 let has_lyrics = path.with_extension("lrc").is_file();
+                let size_bytes = file_entry.metadata().map(|m| m.len()).unwrap_or(0);
                 out.push(LocalScanTrack {
                     path: format!("{artist}/{album}/{file_name}"),
                     artist: artist.clone(),
@@ -794,6 +796,7 @@ fn scan_local_dir(music_dir: &Path) -> Vec<LocalScanTrack> {
                     title,
                     cover: cover_rel.clone(),
                     has_lyrics,
+                    size_bytes,
                 });
             }
         }

@@ -2,26 +2,71 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { Icon } from "../../components/ui/Icon";
+import { IconButton } from "../../components/ui/IconButton";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { TextField } from "../../components/ui/TextField";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n, type Translate } from "../../lib/i18n";
 import { errorText, type Load } from "../../lib/load";
 import { request } from "../../lib/engine";
 import {
-  isAlbum, isNullableListOf, isObject, isTrack, listOf, trackKey,
-  type Album, type DownloadSummary, type QueueJob, type Track, type TrackKey,
+  isAlbum, isNullableListOf, isObject, isSongSearchHit, isTrack, listOf, trackKey,
+  type Album, type DownloadSummary, type QueueJob, type SongSearchHit, type Track, type TrackKey,
 } from "../../lib/types";
 import { TrackRow, type TrackProgress } from "./TrackRow";
 import { useTrackPreview } from "./useTrackPreview";
 
+type SearchMode = "artist" | "song" | "album";
+type RecentSearch = { query: string; mode: SearchMode };
+
+const RECENT_STORAGE_KEY = "musyric.recentSearches.v1";
+const MAX_RECENT = 8;
+
+const isSearchMode = (v: unknown): v is SearchMode => v === "artist" || v === "song" || v === "album";
+const isRecentSearch = (v: unknown): v is RecentSearch =>
+  isObject(v) && typeof v.query === "string" && v.query.trim().length > 0 && isSearchMode(v.mode);
+
+function readRecentSearches(): RecentSearch[] {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter(isRecentSearch).slice(0, MAX_RECENT) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentSearches(items: RecentSearch[]): void {
+  try {
+    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_RECENT)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 // Same estimate as the CLI: AAC at the default 256 kbps.
 const estimateMb = (ms: number): number => (ms / 1000) * 256 / 8 / 1024;
 const thumb = (url: string): string => url.replace("600x600bb", "120x120bb");
+const formatDuration = (ms: number): string => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 const isQueued = (v: unknown): v is { job_id: number; position: number } =>
   isObject(v) && typeof v.job_id === "number" && typeof v.position === "number";
 
 export const progressKey = (collectionId: number, disc: number, track: number): string => `${collectionId}:${disc}-${track}`;
 
+function hitToAlbum(hit: SongSearchHit): Album {
+  return {
+    collection_id: hit.collection_id,
+    artist: hit.artist,
+    album: hit.album,
+    cover_url_hq: hit.cover_url_hq,
+    track_count: hit.track_count,
+    year: hit.year,
+    downloaded_count: hit.downloaded ? 1 : 0,
+    is_complete: false,
+  };
+}
 
 type Props = {
   active: boolean;
@@ -29,15 +74,19 @@ type Props = {
   progress: ReadonlyMap<string, TrackProgress>;
   jobs: QueueJob[];
   lastSummary: DownloadSummary | null;
+  onAlbumQueued?: (jobId: number, album: Album) => void;
   backRef?: { current: (() => boolean) | null };
 };
 
-export function SearchView({ active, engineReady, progress, jobs, lastSummary, backRef }: Props) {
+export function SearchView({ active, engineReady, progress, jobs, lastSummary, onAlbumQueued, backRef }: Props) {
   const { t, engine } = useI18n();
+  const [mode, setMode] = useState<SearchMode>("artist");
   const [query, setQuery] = useState("");
-  const [lastArtist, setLastArtist] = useState("");
+  const [lastQuery, setLastQuery] = useState("");
+  const [recent, setRecent] = useState<RecentSearch[]>(readRecentSearches);
   const [coverAttempt, setCoverAttempt] = useState(0);
   const [albums, setAlbums] = useState<Load<Album[]>>({ state: "idle" });
+  const [songs, setSongs] = useState<Load<SongSearchHit[]>>({ state: "idle" });
   const [selected, setSelected] = useState<Album | null>(null);
   const [tracks, setTracks] = useState<Load<Track[] | null>>({ state: "idle" });
   const [checked, setChecked] = useState<ReadonlySet<TrackKey>>(new Set());
@@ -103,18 +152,52 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, b
     if (lastSummary && selected && lastSummary.collection_id === selected.collection_id) void loadTracks(selected, false);
   }, [lastSummary, selected, loadTracks]);
 
-  async function runSearch(artist: string) {
-    if (!artist) return;
+  function recordRecent(q: string, m: SearchMode) {
+    setRecent((prev) => {
+      const next: RecentSearch[] = [
+        { query: q, mode: m },
+        ...prev.filter((item) => !(item.query.toLowerCase() === q.toLowerCase() && item.mode === m)),
+      ].slice(0, MAX_RECENT);
+      writeRecentSearches(next);
+      return next;
+    });
+  }
+
+  function clearRecent() {
+    setRecent([]);
+    writeRecentSearches([]);
+  }
+
+  async function runSearch(rawTerm: string, targetMode: SearchMode = mode) {
+    const term = rawTerm.trim();
+    if (!term) return;
     preview.stop();
     const seq = ++searchReqRef.current;
     tracksReqRef.current++;
-    setLastArtist(artist);
+    setLastQuery(term);
+    recordRecent(term, targetMode);
     setCoverAttempt((c) => c + 1);
-    setAlbums({ state: "loading" });
     setSelected(null);
     setTracks({ state: "idle" });
+
+    if (targetMode === "song") {
+      setSongs({ state: "loading" });
+      try {
+        const data = await request("search_songs", { query: term }, listOf(isSongSearchHit));
+        if (seq !== searchReqRef.current) return;
+        setSongs({ state: "ok", data });
+      } catch (err) {
+        if (seq !== searchReqRef.current) return;
+        setSongs({ state: "error", message: errorText(err) });
+      }
+      return;
+    }
+
+    setAlbums({ state: "loading" });
     try {
-      const data = await request("albums", { artist }, listOf(isAlbum));
+      const data = targetMode === "album"
+        ? await request("search_albums", { query: term }, listOf(isAlbum))
+        : await request("albums", { artist: term }, listOf(isAlbum));
       if (seq !== searchReqRef.current) return;
       setAlbums({ state: "ok", data });
     } catch (err) {
@@ -125,7 +208,16 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, b
 
   function search(e: FormEvent) {
     e.preventDefault();
-    void runSearch(query.trim());
+    void runSearch(query, mode);
+  }
+
+  function changeMode(next: SearchMode) {
+    if (next === mode) return;
+    setMode(next);
+    preview.stop();
+    if (query.trim() && engineReady) {
+      void runSearch(query, next);
+    }
   }
 
   function openAlbum(album: Album) {
@@ -142,14 +234,25 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, b
     void loadTracks(selected, true);
   }
 
+  async function enqueueFor(album: Album, keys: number[][], urls?: Record<string, string>) {
+    const res = await request("download", { album, keys, ...(urls ? { urls } : {}) }, isQueued);
+    onAlbumQueued?.(res.job_id, album);
+    const vars = { album: album.album, n: keys.length, pos: res.position };
+    notify({ message: res.position === 0 ? t("toast.downloadNow", vars) : t("toast.downloadQueued", vars), tone: "success" });
+  }
+
   async function enqueue(keys: number[][], urls?: Record<string, string>) {
     if (!selected) return;
-    const res = await request("download", { album: selected, keys, ...(urls ? { urls } : {}) }, isQueued);
-    const vars = { album: selected.album, n: keys.length, pos: res.position };
-    notify({ message: res.position === 0 ? t("toast.downloadNow", vars) : t("toast.downloadQueued", vars), tone: "success" });
+    await enqueueFor(selected, keys, urls);
   }
   const enqueueOrNotify = (keys: number[][]) =>
     void enqueue(keys).catch((err: unknown) => notify({ message: engine(errorText(err)), tone: "error", key: "download-error" }));
+
+  const quickDownloadSong = (hit: SongSearchHit) => {
+    const album = hitToAlbum(hit);
+    void enqueueFor(album, [[hit.disc_number, hit.track_number]]).catch((err: unknown) =>
+      notify({ message: engine(errorText(err)), tone: "error", key: "download-error" }));
+  };
 
   const trackList = useMemo(() => (tracks.state === "ok" ? tracks.data ?? [] : []), [tracks]);
   const multiDisc = trackList.some((x) => x.disc_number > 1);
@@ -157,6 +260,7 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, b
   const selectedMb = selectedTracks.reduce((sum, x) => sum + estimateMb(x.duration_ms), 0);
   const albumJob = selected ? jobs.find((j) => j.collection_id === selected.collection_id && (j.state === "running" || j.state === "queued")) : undefined;
   const n = selectedTracks.length;
+  const searching = mode === "song" ? songs.state === "loading" : albums.state === "loading";
 
   function toggle(key: TrackKey, on: boolean) {
     setChecked((prev) => {
@@ -174,46 +278,176 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, b
     if (selected && isAlbumActive(selected.collection_id)) savedSelectionRef.current.set(selected.collection_id, next);
   }
 
+  const placeholderKey = mode === "song"
+    ? "search.placeholderSong"
+    : mode === "album"
+      ? "search.placeholderAlbum"
+      : "search.placeholder";
+  const idleKey = mode === "song"
+    ? "search.idleSong"
+    : mode === "album"
+      ? "search.idleAlbum"
+      : "search.idle";
+
   return (
     <main className="workspace" data-detail-open={selected ? "true" : undefined}>
       <section className="albums" aria-labelledby="albums-title">
-        <form className="search" onSubmit={(e) => void search(e)} role="search" data-tour="search">
-          <TextField label={t("search.label")} hideLabel type="search" placeholder={t("search.placeholder")}
-            value={query} onChange={(e) => setQuery(e.currentTarget.value)} maxLength={200} />
-          <Button type="submit" variant="primary" disabled={!engineReady || !query.trim()} busy={albums.state === "loading"}>
-            {t("search.button")}
-          </Button>
-        </form>
-        <h2 id="albums-title" className="visually-hidden">{t("search.albumsHeading")}</h2>
-        <div className="albums__body" data-tour="albums">
-          {albums.state === "idle" && <p className="muted pad">{t("search.idle")}</p>}
-          {albums.state === "loading" && <p className="muted pad">{t("search.loading")}</p>}
-          {albums.state === "error" && (
-            <div className="search-error">
-              <p className="error" role="alert">{engine(albums.message)}</p>
-              <Button variant="ghost" disabled={!engineReady} onClick={() => void runSearch(lastArtist)}>
-                {t("search.retry")}
-              </Button>
+        <div className="search-head" data-tour="search">
+          <form className="search" onSubmit={(e) => void search(e)} role="search">
+            <TextField label={t("search.label")} hideLabel type="search" placeholder={t(placeholderKey)}
+              value={query} onChange={(e) => setQuery(e.currentTarget.value)} maxLength={200} />
+            <Button type="submit" variant="primary" disabled={!engineReady || !query.trim()} busy={searching}>
+              {t("search.button")}
+            </Button>
+          </form>
+          <div className="search-modes">
+            <SegmentedControl
+              label={t("search.byLabel")}
+              hideLabel
+              value={mode}
+              options={[
+                { value: "artist", label: t("search.modeArtist") },
+                { value: "song", label: t("search.modeSong") },
+                { value: "album", label: t("search.modeAlbum") },
+              ]}
+              onChange={changeMode}
+            />
+          </div>
+          {recent.length > 0 && (
+            <div className="recent-searches" aria-label={t("search.recent")}>
+              <div className="recent-searches__chips">
+                {recent.map((item) => (
+                  <button
+                    key={`${item.mode}:${item.query}`}
+                    type="button"
+                    className="recent-chip"
+                    onClick={() => {
+                      setMode(item.mode);
+                      setQuery(item.query);
+                      void runSearch(item.query, item.mode);
+                    }}
+                  >
+                    <span className="recent-chip__mode">
+                      {item.mode === "song" ? t("search.modeSong") : item.mode === "album" ? t("search.modeAlbum") : t("search.modeArtist")}
+                    </span>
+                    <span className="recent-chip__text">{item.query}</span>
+                  </button>
+                ))}
+              </div>
+              <Button variant="ghost" onClick={clearRecent}>{t("search.clearRecent")}</Button>
             </div>
           )}
-          {albums.state === "ok" && albums.data.length === 0 && <p className="muted pad">{t("search.empty", { q: lastArtist })}</p>}
-          {albums.state === "ok" && albums.data.length > 0 && (
-            <ul className="album-list">
-              {albums.data.map((a) => (
-                <li key={a.collection_id}>
-                  <Button variant="row" aria-current={selected?.collection_id === a.collection_id || undefined} onClick={() => openAlbum(a)}>
-                    <img key={`${a.collection_id}-${coverAttempt}`} src={thumb(a.cover_url_hq)} alt="" width={48} height={48} loading="lazy" />
-                    <span className="album-row__text">
-                      <span className="album-row__title">{a.album}</span>
-                      <span className="muted">{[a.year, t("search.tracks", { n: a.track_count })].filter(Boolean).join(" · ")}</span>
-                    </span>
-                    {a.is_complete ? <span className="badge">{t("search.badgeDownloaded")}</span>
-                      : a.downloaded_count > 0 ? <span className="badge badge--partial">{a.downloaded_count}/{a.track_count}</span> : null}
-                    <span className="row-chevron" aria-hidden="true"><Icon name="chevronRight" size={18} /></span>
+        </div>
+
+        <h2 id="albums-title" className="visually-hidden">{t("search.albumsHeading")}</h2>
+        <div className="albums__body" data-tour="albums">
+          {mode === "song" ? (
+            <>
+              {songs.state === "idle" && <p className="muted pad">{t(idleKey)}</p>}
+              {songs.state === "loading" && <p className="muted pad">{t("search.loadingSongs")}</p>}
+              {songs.state === "error" && (
+                <div className="search-error">
+                  <p className="error" role="alert">{engine(songs.message)}</p>
+                  <Button variant="ghost" disabled={!engineReady} onClick={() => void runSearch(lastQuery, "song")}>
+                    {t("search.retry")}
                   </Button>
-                </li>
-              ))}
-            </ul>
+                </div>
+              )}
+              {songs.state === "ok" && songs.data.length === 0 && <p className="muted pad">{t("search.emptySongs", { q: lastQuery })}</p>}
+              {songs.state === "ok" && songs.data.length > 0 && (
+                <ul className="album-list song-hits">
+                  {songs.data.map((hit) => {
+                    const hitKey = `${hit.collection_id}:${hit.disc_number}-${hit.track_number}`;
+                    const previewKey = trackKey(hit.collection_id, hit.disc_number * 1000 + hit.track_number);
+                    const live = progress.get(hitKey);
+                    const previewActive = preview.activeKey === previewKey && (preview.status === "loading" || preview.status === "playing");
+                    const hasPreview = Boolean(hit.preview_url);
+                    return (
+                      <li key={hitKey} className="song-hit">
+                        <button
+                          type="button"
+                          className="track__preview"
+                          data-state={preview.activeKey === previewKey ? preview.status : "idle"}
+                          disabled={!hasPreview}
+                          aria-label={hasPreview
+                            ? (previewActive ? t("track.previewStop", { title: hit.title }) : t("track.previewPlay", { title: hit.title }))
+                            : t("track.previewUnavailable")}
+                          aria-pressed={previewActive}
+                          onClick={() => preview.toggle(previewKey, hit.preview_url)}
+                        >
+                          <Icon name={previewActive ? "pause" : "play"} size={14} />
+                        </button>
+                        <Button variant="row" aria-current={selected?.collection_id === hit.collection_id || undefined}
+                          onClick={() => openAlbum(hitToAlbum(hit))}>
+                          {hit.cover_url_hq ? (
+                            <img key={`${hitKey}-${coverAttempt}`} src={thumb(hit.cover_url_hq)} alt="" width={44} height={44} loading="lazy" />
+                          ) : (
+                            <span className="lib-album-thumb lib-song__cover--empty" aria-hidden="true"><Icon name="note" size={18} /></span>
+                          )}
+                          <span className="album-row__text">
+                            <span className="album-row__title">{hit.title}</span>
+                            <span className="muted">{hit.artist} · {hit.album}</span>
+                          </span>
+                          <span className="muted num song-hit__dur">{formatDuration(hit.duration_ms)}</span>
+                        </Button>
+                        <span className="song-hit__action">
+                          {live ? (
+                            <span className={`stage stage--${live.stage} num`}>
+                              {live.stage === "downloading" && live.progress?.percent !== null && live.progress?.percent !== undefined
+                                ? `${Math.round(live.progress.percent)}%`
+                                : t(`stage.${live.stage}`)}
+                            </span>
+                          ) : hit.downloaded ? (
+                            <span className="badge">{t("track.onDisk")}</span>
+                          ) : (
+                            <IconButton
+                              icon="download"
+                              label={t("search.downloadSongOne", { title: hit.title })}
+                              disabled={!engineReady}
+                              onClick={() => quickDownloadSong(hit)}
+                            />
+                          )}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          ) : (
+            <>
+              {albums.state === "idle" && <p className="muted pad">{t(idleKey)}</p>}
+              {albums.state === "loading" && <p className="muted pad">{t("search.loading")}</p>}
+              {albums.state === "error" && (
+                <div className="search-error">
+                  <p className="error" role="alert">{engine(albums.message)}</p>
+                  <Button variant="ghost" disabled={!engineReady} onClick={() => void runSearch(lastQuery, mode)}>
+                    {t("search.retry")}
+                  </Button>
+                </div>
+              )}
+              {albums.state === "ok" && albums.data.length === 0 && <p className="muted pad">{t("search.empty", { q: lastQuery })}</p>}
+              {albums.state === "ok" && albums.data.length > 0 && (
+                <ul className="album-list">
+                  {albums.data.map((a) => (
+                    <li key={a.collection_id}>
+                      <Button variant="row" aria-current={selected?.collection_id === a.collection_id || undefined} onClick={() => openAlbum(a)}>
+                        <img key={`${a.collection_id}-${coverAttempt}`} src={thumb(a.cover_url_hq)} alt="" width={48} height={48} loading="lazy" />
+                        <span className="album-row__text">
+                          <span className="album-row__title">{a.album}</span>
+                          <span className="muted">
+                            {[mode === "album" ? a.artist : null, a.year, t("search.tracks", { n: a.track_count })].filter(Boolean).join(" · ")}
+                          </span>
+                        </span>
+                        {a.is_complete ? <span className="badge">{t("search.badgeDownloaded")}</span>
+                          : a.downloaded_count > 0 ? <span className="badge badge--partial">{a.downloaded_count}/{a.track_count}</span> : null}
+                        <span className="row-chevron" aria-hidden="true"><Icon name="chevronRight" size={18} /></span>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           )}
         </div>
       </section>

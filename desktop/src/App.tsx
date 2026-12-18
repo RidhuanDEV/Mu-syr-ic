@@ -22,9 +22,10 @@ import { UpdateProvider } from "./features/updates/UpdateProvider";
 import { I18nProvider, useI18n, type MessageKey, type Translate } from "./lib/i18n";
 import { connect, IS_PHONE, request, SERVER_MODE } from "./lib/engine";
 import { hapticTap, IS_ANDROID, minimizeApp, onAndroidBack } from "./lib/nativeAudio";
+import { PlaylistProvider } from "./lib/playlists";
 import { isOfflineMode, onOfflineModeChange } from "./lib/remote";
 import { ServerGate } from "./features/account/ServerGate";
-import { isObject, isQueueJob, isSettings, listOf, type DownloadSummary, type QueueJob, type Settings, type SyncProgressEvent } from "./lib/types";
+import { isObject, isQueueJob, isSettings, listOf, type Album, type DownloadSummary, type QueueJob, type Settings, type SyncProgressEvent } from "./lib/types";
 import "./App.css";
 
 type Engine = "starting" | "ready" | "stopped";
@@ -63,9 +64,11 @@ export default function App() {
     <I18nProvider>
       <Toasts>
         <UpdateProvider>
-          <PlayerProvider>
-            {SERVER_MODE ? <ServerGate><Shell /></ServerGate> : <Shell />}
-          </PlayerProvider>
+          <PlaylistProvider>
+            <PlayerProvider>
+              {SERVER_MODE ? <ServerGate><Shell /></ServerGate> : <Shell />}
+            </PlayerProvider>
+          </PlaylistProvider>
         </UpdateProvider>
       </Toasts>
     </I18nProvider>
@@ -98,8 +101,11 @@ function Shell() {
   const [jobs, setJobs] = useState<QueueJob[]>([]);
   const [progress, setProgress] = useState<ReadonlyMap<string, TrackProgress>>(new Map());
   const [activeTracks, setActiveTracks] = useState<ReadonlyMap<number, ActiveTrackSnapshot>>(new Map());
+  const [failedByJob, setFailedByJob] = useState<ReadonlyMap<number, number[][]>>(new Map());
   const [syncProgress, setSyncProgress] = useState<SyncProgressEvent | null>(null);
+  const [storageUsage, setStorageUsage] = useState<{ bytes: number; songs: number } | null>(null);
   const [lastSummary, setLastSummary] = useState<DownloadSummary | null>(null);
+  const jobAlbumsRef = useRef<Map<number, Album>>(new Map());
   const [settings, setSettings] = useState<Settings | null>(null);
   const [libraryRefresh, setLibraryRefresh] = useState(0);
   const [miniMode, setMiniMode] = useState(false);
@@ -150,6 +156,26 @@ function Shell() {
             updatedAt: now,
           }));
         setActiveTracks((prev) => new Map(prev).set(e.job_id, { ...e, updatedAt: now }));
+        if (e.stage === "failed" || e.stage === "not_found") {
+          setFailedByJob((prev) => {
+            const existing = prev.get(e.job_id) ?? [];
+            if (existing.some(([d, tr]) => d === e.disc && tr === e.track)) return prev;
+            const next = new Map(prev);
+            next.set(e.job_id, [...existing, [e.disc, e.track]]);
+            return next;
+          });
+        } else if (e.stage === "done" || e.stage === "skipped") {
+          setFailedByJob((prev) => {
+            const existing = prev.get(e.job_id);
+            if (!existing) return prev;
+            const filtered = existing.filter(([d, tr]) => !(d === e.disc && tr === e.track));
+            if (filtered.length === existing.length) return prev;
+            const next = new Map(prev);
+            if (filtered.length === 0) next.delete(e.job_id);
+            else next.set(e.job_id, filtered);
+            return next;
+          });
+        }
       },
       onFinished: (s) => {
         setLastSummary(s);
@@ -303,6 +329,33 @@ function Shell() {
     [jobs],
   );
   const bumpLibrary = useCallback(() => setLibraryRefresh((n) => n + 1), []);
+  const rememberJobAlbum = useCallback((jobId: number, album: Album) => {
+    jobAlbumsRef.current.set(jobId, album);
+  }, []);
+  const retryFailedJob = useCallback(async (job: QueueJob, keys: number[][]) => {
+    const album: Album = jobAlbumsRef.current.get(job.job_id) ?? {
+      collection_id: job.collection_id,
+      artist: job.artist,
+      album: job.album,
+      cover_url_hq: "",
+      track_count: job.total,
+      year: "",
+      downloaded_count: 0,
+      is_complete: false,
+    };
+    const isQueued = (v: unknown): v is { job_id: number; position: number } =>
+      isObject(v) && typeof v.job_id === "number" && typeof v.position === "number";
+    const res = await request("download", { album, keys }, isQueued);
+    jobAlbumsRef.current.set(res.job_id, album);
+    setFailedByJob((prev) => {
+      if (!prev.has(job.job_id)) return prev;
+      const next = new Map(prev);
+      next.delete(job.job_id);
+      return next;
+    });
+    const vars = { album: album.album, n: keys.length, pos: res.position };
+    notify({ message: res.position === 0 ? t("toast.downloadNow", vars) : t("toast.downloadQueued", vars), tone: "success" });
+  }, [notify, t]);
   const ready = engine === "ready";
   const visibleTabs = offline ? TABS.filter((tab) => tab.id !== "search" && tab.id !== "downloads") : TABS;
   const statusKind: StatusKind = offline && engine !== "stopped" ? "offline" : engine;
@@ -345,7 +398,8 @@ function Shell() {
             {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
             {!offline && (
               <div className="content__view" hidden={view !== "search"}>
-                <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} backRef={searchBackRef} />
+                <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs}
+                  lastSummary={lastSummary} onAlbumQueued={rememberJobAlbum} backRef={searchBackRef} />
               </div>
             )}
             {libraryVisited && (
@@ -355,15 +409,30 @@ function Shell() {
                   offline={offline}
                   activeCollectionIds={activeCollectionIds}
                   onLibraryChanged={bumpLibrary}
+                  onStorageMeasured={setStorageUsage}
                   onPlayed={() => setView("nowplaying")}
                   backRef={libraryBackRef}
                 />
               </div>
             )}
             {!offline && view === "downloads" && (
-              <DownloadsView jobs={jobs} activeTracks={activeTracks} syncProgress={syncProgress} />
+              <DownloadsView
+                jobs={jobs}
+                activeTracks={activeTracks}
+                syncProgress={syncProgress}
+                failedByJob={failedByJob}
+                onRetryFailed={retryFailedJob}
+              />
             )}
-            {view === "settings" && <SettingsView settings={settings} downloadsActive={activeJobs > 0} offline={offline} onReplayTour={replayTour} />}
+            {view === "settings" && (
+              <SettingsView
+                settings={settings}
+                downloadsActive={activeJobs > 0}
+                offline={offline}
+                storageUsage={storageUsage}
+                onReplayTour={replayTour}
+              />
+            )}
             {view === "guide" && <GuideView onReplayTour={replayTour} offline={offline} />}
             {view === "nowplaying" && (
               <NowPlayingView

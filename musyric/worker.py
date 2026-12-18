@@ -118,6 +118,8 @@ def _methods(root: Path) -> Dict[str, Callable[[Dict[str, Any]], Any]]:
 
     return {
         "albums": lambda p: service.list_albums(sidecar._require_str(p, "artist")),
+        "search_albums": lambda p: service.list_albums_by_title(sidecar._require_str(p, "query")),
+        "search_songs": lambda p: service.list_songs_by_query(sidecar._require_str(p, "query")),
         "tracks": sidecar._tracks,
         "download": _download,
         "history": lambda _p: service.library_albums(),

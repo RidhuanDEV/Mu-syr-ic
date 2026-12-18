@@ -162,6 +162,21 @@ class AlbumInfo:
     track_count: int
     year: str = ""
 
+
+@dataclass
+class SongSearchHit:
+    collection_id: int
+    artist: str
+    album: str
+    cover_url_hq: str
+    track_count: int
+    year: str
+    title: str
+    track_number: int
+    disc_number: int
+    duration_ms: int
+    preview_url: str = ""
+
 from thefuzz import fuzz
 
 def get_artist_albums(artist: str) -> List[AlbumInfo]:
@@ -224,6 +239,89 @@ def get_artist_albums(artist: str) -> List[AlbumInfo]:
             albums.sort(key=lambda a: a.year, reverse=True)
             return albums
 
+    return []
+
+
+def search_albums_by_title(query: str, limit: int = 25) -> List[AlbumInfo]:
+    """Searches iTunes albums directly by album title with storefront fallbacks (ID, US, default)."""
+    url = "https://itunes.apple.com/search"
+    for country in ["ID", "US", None]:
+        params: Dict[str, Any] = {
+            "term": query,
+            "entity": "album",
+            "attribute": "albumTerm",
+            "limit": limit,
+        }
+        if country:
+            params["country"] = country
+        data = _itunes_get(url, params)
+        if not data:
+            continue
+        albums: List[AlbumInfo] = []
+        seen_ids = set()
+        for item in data.get("results", []):
+            if item.get("wrapperType") != "collection":
+                continue
+            cid = item.get("collectionId")
+            if cid and cid not in seen_ids:
+                seen_ids.add(cid)
+                albums.append(_parse_album_result(item))
+        if albums:
+            return albums
+    return []
+
+
+def search_songs(query: str, limit: int = 25) -> List[SongSearchHit]:
+    """Searches iTunes songs directly by title (or artist + title) with storefront fallbacks."""
+    url = "https://itunes.apple.com/search"
+    for country in ["ID", "US", None]:
+        params: Dict[str, Any] = {
+            "term": query,
+            "entity": "song",
+            "limit": limit,
+        }
+        if country:
+            params["country"] = country
+        data = _itunes_get(url, params)
+        if not data:
+            continue
+        hits: List[SongSearchHit] = []
+        seen_keys = set()
+        for item in data.get("results", []):
+            if item.get("wrapperType") != "track" or item.get("kind") != "song":
+                continue
+            cid = item.get("collectionId")
+            title = item.get("trackName")
+            artist = item.get("artistName")
+            album = item.get("collectionName")
+            track_no = item.get("trackNumber") or 0
+            disc_no = item.get("discNumber") or 1
+            if not cid or not title or not artist or not album or track_no <= 0:
+                continue
+            dedup = (int(cid), int(disc_no), int(track_no))
+            if dedup in seen_keys:
+                continue
+            seen_keys.add(dedup)
+            raw_art = item.get("artworkUrl100") or item.get("artworkUrl60") or ""
+            cover_hq = raw_art.replace("100x100bb", "600x600bb").replace("60x60bb", "600x600bb") if raw_art else ""
+            release_date = str(item.get("releaseDate") or "")
+            year = release_date[:4] if len(release_date) >= 4 else ""
+            preview = item.get("previewUrl") or ""
+            hits.append(SongSearchHit(
+                collection_id=int(cid),
+                artist=str(artist),
+                album=str(album),
+                cover_url_hq=cover_hq,
+                track_count=int(item.get("trackCount") or 1),
+                year=year,
+                title=str(title),
+                track_number=int(track_no),
+                disc_number=int(disc_no),
+                duration_ms=int(item.get("trackTimeMillis") or 0),
+                preview_url=str(preview) if isinstance(preview, str) and preview.startswith("https://") else "",
+            ))
+        if hits:
+            return hits
     return []
 
 def search_album(artist: str, album: str) -> Optional[AlbumInfo]:

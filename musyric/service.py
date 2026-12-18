@@ -9,7 +9,10 @@ from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 import requests
 
 from . import config, db, utils
-from .itunes_client import AlbumInfo, TrackInfo, download_cover_art, get_artist_albums, get_tracks
+from .itunes_client import (
+    AlbumInfo, TrackInfo, download_cover_art, get_artist_albums, get_tracks,
+    search_albums_by_title, search_songs,
+)
 from .lyrics_client import fetch_lyrics
 from .metadata import embed_metadata
 from .youtube_client import DURATION_TOLERANCE_S, SearchError, download_audio, search_track
@@ -196,6 +199,33 @@ def list_albums(artist: str) -> List[Dict[str, Any]]:
     return result
 
 
+def list_albums_by_title(query: str) -> List[Dict[str, Any]]:
+    albums = search_albums_by_title(query)
+    db.sync_from_disk()
+    result = []
+    for a in albums:
+        status = db.get_album_download_status(a.collection_id, a.track_count, artist=a.artist, album=a.album)
+        result.append({**album_to_dict(a), "downloaded_count": status["downloaded_count"],
+                       "is_complete": status["is_complete"]})
+    return result
+
+
+def list_songs_by_query(query: str) -> List[Dict[str, Any]]:
+    hits = search_songs(query)
+    db.sync_from_disk()
+    downloaded_by_cid: Dict[int, set[Tuple[int, int]]] = {}
+    result = []
+    for h in hits:
+        if h.collection_id not in downloaded_by_cid:
+            downloaded_by_cid[h.collection_id] = db.get_downloaded_track_keys(h.collection_id)
+        key = (h.disc_number, h.track_number)
+        result.append({
+            **asdict(h),
+            "downloaded": key in downloaded_by_cid[h.collection_id],
+        })
+    return result
+
+
 def list_tracks(album: AlbumInfo) -> Optional[List[Dict[str, Any]]]:
     """Track list with download state; None when iTunes returns no tracks."""
     tracks = get_tracks(album.collection_id)
@@ -287,6 +317,7 @@ def library_snapshot(sync: bool = True) -> Dict[str, Any]:
             "path": str(path),
             "cover": str(cover) if cover.is_file() else None,
             "has_lyrics": path.with_suffix(".lrc").is_file(),
+            "size_bytes": _safe_file_size(path),
         })
 
     if backfill:

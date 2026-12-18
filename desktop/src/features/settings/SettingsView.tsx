@@ -19,9 +19,15 @@ const LANGUAGES: readonly { value: Lang; label: string }[] = [
   { value: "en", label: "English" },
 ];
 
-type Props = { settings: Settings | null; downloadsActive: boolean; onReplayTour: () => void; offline?: boolean };
+type Props = {
+  settings: Settings | null;
+  downloadsActive: boolean;
+  onReplayTour: () => void;
+  offline?: boolean;
+  storageUsage?: { bytes: number; songs: number } | null;
+};
 
-export function SettingsView({ settings, downloadsActive, onReplayTour, offline = false }: Props) {
+export function SettingsView({ settings, downloadsActive, onReplayTour, offline = false, storageUsage = null }: Props) {
   const { t, engine, lang, setLang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +97,15 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
               <p className="muted">{t("set.qualityHelp")}</p>
             </section>
           </>
+        )}
+
+        {storageUsage && (
+          <section className="settings__group" aria-labelledby="set-storage">
+            <h3 id="set-storage">{t("set.storage")}</h3>
+            <p className="muted num">
+              {t("set.storageUsage", { n: storageUsage.songs, size: formatBytes(storageUsage.bytes) })}
+            </p>
+          </section>
         )}
 
         <section className="settings__group" aria-labelledby="set-updates">

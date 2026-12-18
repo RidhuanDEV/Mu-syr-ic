@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/Button";
+import { Icon } from "../../components/ui/Icon";
 import { formatBytes, formatEta, formatSpeed } from "../../lib/format";
 import { useI18n, type MessageKey } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
@@ -33,11 +34,14 @@ type Props = {
   jobs: QueueJob[];
   activeTracks?: ReadonlyMap<number, ActiveTrackSnapshot>;
   syncProgress?: SyncProgressEvent | null;
+  failedByJob?: ReadonlyMap<number, number[][]>;
+  onRetryFailed?: (job: QueueJob, keys: number[][]) => Promise<void>;
 };
 
-export function DownloadsView({ jobs, activeTracks, syncProgress = null }: Props) {
+export function DownloadsView({ jobs, activeTracks, syncProgress = null, failedByJob, onRetryFailed }: Props) {
   const { t, engine } = useI18n();
   const [error, setError] = useState<string | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const active = jobs.filter((j) => j.state === "queued" || j.state === "running");
   const done = jobs.filter((j) => j.state === "finished" || j.state === "cancelled").reverse();
@@ -193,17 +197,39 @@ export function DownloadsView({ jobs, activeTracks, syncProgress = null }: Props
         <>
           <h3 className="downloads__sub">{t("dl.recent")}</h3>
           <ol className="jobs">
-            {done.map((j) => (
-              <li key={j.job_id} className="job job--done" data-state={j.state}>
-                <div className="job__top">
-                  <div className="job__text">
-                    <span className="job__title">{j.album}</span>
-                    <span className="muted num">{j.artist} · {t("dl.processed", { done: j.finished, total: j.total })}</span>
+            {done.map((j) => {
+              const failedKeys = failedByJob?.get(j.job_id) ?? [];
+              return (
+                <li key={j.job_id} className="job job--done" data-state={j.state}>
+                  <div className="job__top">
+                    <div className="job__text">
+                      <span className="job__title">{j.album}</span>
+                      <span className="muted num">{j.artist} · {t("dl.processed", { done: j.finished, total: j.total })}</span>
+                    </div>
+                    <div className="job__controls">
+                      {failedKeys.length > 0 && onRetryFailed && (
+                        <Button
+                          variant="ghost"
+                          busy={retryingJobId === j.job_id}
+                          disabled={retryingJobId !== null}
+                          onClick={() => {
+                            setRetryingJobId(j.job_id);
+                            setError(null);
+                            void onRetryFailed(j, failedKeys)
+                              .catch((err: unknown) => setError(errorText(err)))
+                              .finally(() => setRetryingJobId(null));
+                          }}
+                        >
+                          <Icon name="refresh" size={16} />
+                          <span>{t("dl.retryFailed", { n: failedKeys.length })}</span>
+                        </Button>
+                      )}
+                      <span className="badge badge--partial">{t(STATE_KEY[j.state])}</span>
+                    </div>
                   </div>
-                  <span className="badge badge--partial">{t(STATE_KEY[j.state])}</span>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ol>
         </>
       )}

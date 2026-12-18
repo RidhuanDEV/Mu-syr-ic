@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 
-from musyric import config, db, service, youtube_client
+from musyric import config, db, itunes_client, service, youtube_client
 
 
 class DeleteAndProgressTests(unittest.TestCase):
@@ -114,6 +114,62 @@ class DeleteAndProgressTests(unittest.TestCase):
 
         hook = youtube_client._build_progress_hook(broken, min_interval_s=0.0)
         hook({"status": "downloading", "downloaded_bytes": 100, "total_bytes": 200, "speed": 50.0, "eta": 2.0})
+
+    def test_search_songs_and_albums_with_provided_itunes_answers(self) -> None:
+        song_key = "search?country=ID&entity=song&limit=25&term=Creep"
+        album_key = "search?attribute=albumTerm&country=ID&entity=album&limit=25&term=Pablo+Honey"
+        answers = {
+            song_key: {
+                "status": 200,
+                "body": {
+                    "resultCount": 1,
+                    "results": [
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "collectionId": 999,
+                            "artistName": "Radiohead",
+                            "collectionName": "Pablo Honey",
+                            "trackName": "Creep",
+                            "trackNumber": 2,
+                            "discNumber": 1,
+                            "trackCount": 12,
+                            "trackTimeMillis": 238000,
+                            "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg",
+                            "releaseDate": "1993-02-22T08:00:00Z",
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/creep.m4a",
+                        }
+                    ],
+                },
+            },
+            album_key: {
+                "status": 200,
+                "body": {
+                    "resultCount": 1,
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 999,
+                            "artistName": "Radiohead",
+                            "collectionName": "Pablo Honey",
+                            "trackCount": 12,
+                            "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg",
+                            "releaseDate": "1993-02-22T08:00:00Z",
+                        }
+                    ],
+                },
+            },
+        }
+        with itunes_client.provided_responses(answers):
+            songs = service.list_songs_by_query("Creep")
+            albums = service.list_albums_by_title("Pablo Honey")
+
+        self.assertEqual(len(songs), 1)
+        self.assertEqual(songs[0]["title"], "Creep")
+        self.assertEqual(songs[0]["collection_id"], 999)
+        self.assertFalse(songs[0]["downloaded"])
+        self.assertEqual(len(albums), 1)
+        self.assertEqual(albums[0]["album"], "Pablo Honey")
 
 
 if __name__ == "__main__":

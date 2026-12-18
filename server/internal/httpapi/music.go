@@ -29,6 +29,12 @@ type AlbumSearchInput struct {
 		Itunes music.ItunesAnswers `json:"itunes" doc:"iTunes answers the app fetched so far (start with {}); the result is either the albums or {itunes_needed: [key]}"`
 	}
 }
+type QuerySearchInput struct {
+	Body struct {
+		Query  string              `json:"query" minLength:"1" maxLength:"200"`
+		Itunes music.ItunesAnswers `json:"itunes" doc:"iTunes answers the app fetched so far (start with {}); the result is either matches or {itunes_needed: [key]}"`
+	}
+}
 type DownloadInput struct{ Body music.DownloadRequest }
 type TrackPathQuery struct {
 	Path string `query:"path" required:"true" minLength:"1" maxLength:"1000"`
@@ -115,6 +121,22 @@ func (s *Server) mountMusic() {
 			answers = music.ItunesAnswers{}
 		}
 		out, err := s.Music.Albums(ctx, actor.ID, in.Body.Artist, answers)
+		return ok(out), err
+	})
+	register[QuerySearchInput, json.RawMessage](s, "music.albums.searchByTitle", func(ctx context.Context, in *QuerySearchInput, actor *Actor) (Success[json.RawMessage], error) {
+		answers := in.Body.Itunes
+		if answers == nil {
+			answers = music.ItunesAnswers{}
+		}
+		out, err := s.Music.SearchAlbumsByTitle(ctx, actor.ID, in.Body.Query, answers)
+		return ok(out), err
+	})
+	register[QuerySearchInput, json.RawMessage](s, "music.songs.search", func(ctx context.Context, in *QuerySearchInput, actor *Actor) (Success[json.RawMessage], error) {
+		answers := in.Body.Itunes
+		if answers == nil {
+			answers = music.ItunesAnswers{}
+		}
+		out, err := s.Music.SearchSongs(ctx, actor.ID, in.Body.Query, answers)
 		return ok(out), err
 	})
 	register[TracksInput, json.RawMessage](s, "music.tracks", func(ctx context.Context, in *TracksInput, actor *Actor) (Success[json.RawMessage], error) {

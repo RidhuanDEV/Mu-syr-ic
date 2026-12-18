@@ -215,6 +215,38 @@ func (s *Service) Albums(ctx context.Context, userID, artist string, answers Itu
 	return out, nil
 }
 
+// SearchAlbumsByTitle searches iTunes albums directly by album title.
+func (s *Service) SearchAlbumsByTitle(ctx context.Context, userID, query string, answers ItunesAnswers) (json.RawMessage, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || utf8.RuneCountInString(query) > 200 {
+		return nil, invalid("query must be 1-200 characters")
+	}
+	if err := answers.Validate(); err != nil {
+		return nil, err
+	}
+	out, err := s.quick(ctx, userID, "search_albums", withItunes(map[string]any{"query": query}, answers))
+	if err != nil {
+		return nil, engineFault(err)
+	}
+	return out, nil
+}
+
+// SearchSongs searches iTunes songs directly by title (or artist + title).
+func (s *Service) SearchSongs(ctx context.Context, userID, query string, answers ItunesAnswers) (json.RawMessage, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || utf8.RuneCountInString(query) > 200 {
+		return nil, invalid("query must be 1-200 characters")
+	}
+	if err := answers.Validate(); err != nil {
+		return nil, err
+	}
+	out, err := s.quick(ctx, userID, "search_songs", withItunes(map[string]any{"query": query}, answers))
+	if err != nil {
+		return nil, engineFault(err)
+	}
+	return out, nil
+}
+
 // Tracks lists an album's tracks (with this user's download state).
 func (s *Service) Tracks(ctx context.Context, userID string, album Album, answers ItunesAnswers) (json.RawMessage, error) {
 	if err := (DownloadRequest{Album: album, Keys: [][2]int{{1, 1}}, Itunes: answers}).Validate(); err != nil {

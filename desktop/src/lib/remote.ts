@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SidecarListeners } from "./sidecar";
 import {
-  isAlbum, isLibrarySong, isLyrics, isObject, isSyncProgressEvent, isTrack, isTransferProgress, listOf,
+  isAlbum, isLibrarySong, isLyrics, isObject, isSongSearchHit, isSyncProgressEvent, isTrack, isTransferProgress, listOf,
   type DownloadSummary, type JobState, type LibrarySong, type Lyrics, type QueueJob, type Settings, type TrackStage, type TransferProgress,
 } from "./types";
 
@@ -227,12 +227,14 @@ type ScannedTrack = {
   title: string;
   cover: string | null;
   has_lyrics: boolean;
+  size_bytes?: number;
 };
 
 const isScannedTrack = (v: unknown): v is ScannedTrack =>
   isObject(v) && isStr(v.path) && isStr(v.artist) && isStr(v.album) &&
   isInt(v.disc) && isInt(v.track) && isStr(v.title) &&
-  (v.cover === null || isStr(v.cover)) && typeof v.has_lyrics === "boolean";
+  (v.cover === null || isStr(v.cover)) && typeof v.has_lyrics === "boolean" &&
+  (v.size_bytes === undefined || typeof v.size_bytes === "number");
 
 /** Stable negative collection_id for tracks discovered directly from disk without a cached iTunes id. */
 function localAlbumId(artist: string, album: string): number {
@@ -250,6 +252,20 @@ async function localSongs(): Promise<LibrarySong[]> {
   const seenRel = new Set<string>();
   const albumIds = new Map<string, number>();
 
+  const sizeByRel = new Map<string, number>();
+  let scannedList: ScannedTrack[] = [];
+  try {
+    const scanned = await call("remote_scan_local", {});
+    if (listOf(isScannedTrack)(scanned)) {
+      scannedList = scanned;
+      for (const item of scanned) {
+        if (typeof item.size_bytes === "number") sizeByRel.set(item.path, item.size_bytes);
+      }
+    }
+  } catch {
+    // ignore scan errors if unsupported
+  }
+
   if (serverLibrary.length > 0) {
     const present = await call("remote_local_files", { files: allFiles(serverLibrary) });
     const onDevice = new Set(listOf(isStr)(present) ? present : []);
@@ -262,37 +278,32 @@ async function localSongs(): Promise<LibrarySong[]> {
         path: toLocal(song.path),
         cover: song.cover && onDevice.has(song.cover) ? toLocal(song.cover) : null,
         has_lyrics: song.has_lyrics && onDevice.has(lyricsFile(song.path)),
+        size_bytes: sizeByRel.get(song.path) ?? song.size_bytes,
       });
     }
   }
 
-  // Fallback / supplement: scan local music_dir directly so offline mode works even if web cache was cleared.
-  try {
-    const scanned = await call("remote_scan_local", {});
-    if (listOf(isScannedTrack)(scanned)) {
-      for (const item of scanned) {
-        if (seenRel.has(item.path)) continue;
-        seenRel.add(item.path);
-        const key = `${item.artist.toLowerCase()}\0${item.album.toLowerCase()}`;
-        const collection_id = albumIds.get(key) ?? localAlbumId(item.artist, item.album);
-        albumIds.set(key, collection_id);
-        result.push({
-          collection_id,
-          artist: item.artist,
-          album: item.album,
-          year: null,
-          disc: item.disc,
-          track: item.track,
-          title: item.title,
-          path: toLocal(item.path),
-          cover: item.cover ? toLocal(item.cover) : null,
-          has_lyrics: item.has_lyrics,
-          duration: null,
-        });
-      }
-    }
-  } catch {
-    // ignore scan errors if unsupported
+  // Fallback / supplement: add tracks discovered directly on disk without a cached server entry.
+  for (const item of scannedList) {
+    if (seenRel.has(item.path)) continue;
+    seenRel.add(item.path);
+    const key = `${item.artist.toLowerCase()}\0${item.album.toLowerCase()}`;
+    const collection_id = albumIds.get(key) ?? localAlbumId(item.artist, item.album);
+    albumIds.set(key, collection_id);
+    result.push({
+      collection_id,
+      artist: item.artist,
+      album: item.album,
+      year: null,
+      disc: item.disc,
+      track: item.track,
+      title: item.title,
+      path: toLocal(item.path),
+      cover: item.cover ? toLocal(item.cover) : null,
+      has_lyrics: item.has_lyrics,
+      duration: null,
+      size_bytes: item.size_bytes,
+    });
   }
 
   return result;
@@ -497,6 +508,18 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       const artist = isStr(params.artist) ? params.artist : "";
       const { value } = await withItunes((itunes) => api("POST", "/api/music/albums/search", { artist, itunes }));
       return listOf(isAlbum)(value) ? value : [];
+    }
+    case "search_albums": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
+      const query = isStr(params.query) ? params.query : "";
+      const { value } = await withItunes((itunes) => api("POST", "/api/music/albums/search-title", { query, itunes }));
+      return listOf(isAlbum)(value) ? value : [];
+    }
+    case "search_songs": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
+      const query = isStr(params.query) ? params.query : "";
+      const { value } = await withItunes((itunes) => api("POST", "/api/music/songs/search", { query, itunes }));
+      return listOf(isSongSearchHit)(value) ? value : [];
     }
     case "tracks": {
       if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);

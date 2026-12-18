@@ -12,6 +12,21 @@ export type Album = {
   is_complete: boolean;
 };
 
+export type SongSearchHit = {
+  collection_id: number;
+  artist: string;
+  album: string;
+  cover_url_hq: string;
+  track_count: number;
+  year: string;
+  title: string;
+  track_number: number;
+  disc_number: number;
+  duration_ms: number;
+  preview_url: string;
+  downloaded: boolean;
+};
+
 export type Track = {
   title: string;
   artist: string;
@@ -114,6 +129,7 @@ export type LibrarySong = LibraryTrack & {
   album: string;
   year: string | null;
   duration: number | null;
+  size_bytes?: number;
 };
 
 export type LibrarySnapshot = { albums: HistoryEntry[]; songs: LibrarySong[] };
@@ -167,6 +183,11 @@ const isStage = (v: unknown): v is TrackStage => STAGES.some((s) => s === v);
 export const isAlbum = (v: unknown): v is Album =>
   isObject(v) && isInt(v.collection_id) && isStr(v.artist) && isStr(v.album) && isStr(v.cover_url_hq) &&
   isInt(v.track_count) && isStr(v.year) && isInt(v.downloaded_count) && isBool(v.is_complete);
+
+export const isSongSearchHit = (v: unknown): v is SongSearchHit =>
+  isObject(v) && isInt(v.collection_id) && isStr(v.artist) && isStr(v.album) && isStr(v.cover_url_hq) &&
+  isInt(v.track_count) && isStr(v.year) && isStr(v.title) && isInt(v.track_number) &&
+  isInt(v.disc_number) && isInt(v.duration_ms) && isStr(v.preview_url) && isBool(v.downloaded);
 
 export const isTrack = (v: unknown): v is Track =>
   isObject(v) && isStr(v.title) && isStr(v.artist) && isStr(v.album) && isInt(v.track_number) &&
@@ -230,7 +251,8 @@ export const isLibraryTrack = (v: unknown): v is LibraryTrack =>
 
 export const isLibrarySong = (v: unknown): v is LibrarySong =>
   isObject(v) && isInt(v.collection_id) && isStr(v.artist) && isStr(v.album) &&
-  isNullable(isStr)(v.year) && (v.duration === null || typeof v.duration === "number") && isLibraryTrack(v);
+  isNullable(isStr)(v.year) && (v.duration === null || typeof v.duration === "number") &&
+  (v.size_bytes === undefined || isNum(v.size_bytes)) && isLibraryTrack(v);
 
 export const isLibrarySnapshot = (v: unknown): v is LibrarySnapshot =>
   isObject(v) && listOf(isHistoryEntry)(v.albums) && listOf(isLibrarySong)(v.songs);

@@ -294,6 +294,8 @@ def _delete_album(params: Dict[str, Any]) -> Dict[str, Any]:
 METHODS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
     "ping": lambda _p: {"pong": True},
     "albums": lambda p: service.list_albums(_require_str(p, "artist")),
+    "search_albums": lambda p: service.list_albums_by_title(_require_str(p, "query")),
+    "search_songs": lambda p: service.list_songs_by_query(_require_str(p, "query")),
     "tracks": _tracks,
     "download": _download,
     "cancel": _cancel,

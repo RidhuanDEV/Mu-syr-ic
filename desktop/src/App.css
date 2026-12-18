@@ -1550,3 +1550,120 @@ kbd {
     min-height: 44px;
   }
 }
+
+/* ---------- Search By Modes, Recent Search Chips, Song Search Hits & Playlists ---------- */
+.search-head {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--md-outline-variant);
+}
+.search-head .search {
+  border-bottom: 0;
+  padding-bottom: 8px;
+}
+.search-modes {
+  padding: 0 14px 10px;
+}
+.recent-searches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px 10px;
+  min-width: 0;
+}
+.recent-searches__chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  flex: 1;
+  min-width: 0;
+  scrollbar-width: none;
+}
+.recent-searches__chips::-webkit-scrollbar { display: none; }
+.recent-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  min-height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--md-outline-variant);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.recent-chip:hover {
+  background: var(--state-hover);
+  border-color: var(--md-primary);
+}
+.recent-chip:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+.recent-chip__mode {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--md-tertiary);
+}
+.recent-chip__text {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song-hit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+}
+.song-hit > .ui-button--row {
+  flex: 1;
+  min-width: 0;
+}
+.song-hit__dur {
+  font-size: 12px;
+  flex: none;
+}
+.song-hit__action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pl-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pl-picker__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.pl-picker__item {
+  padding: 4px 6px;
+  border-radius: var(--radius-control);
+}
+.pl-picker__item:hover {
+  background: var(--state-hover);
+}
+.pl-picker__create {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pl-picker__create .ui-field {
+  flex: 1;
+  min-width: 0;
+}

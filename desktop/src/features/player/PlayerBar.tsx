@@ -8,6 +8,7 @@ import { Slider } from "../../components/ui/Slider";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n } from "../../lib/i18n";
 import { formatTime } from "../../lib/lrc";
+import { usePlaylists } from "../../lib/playlists";
 import { usePlayer, usePlayerTime } from "./PlayerProvider";
 import { upcoming } from "./queue";
 
@@ -53,7 +54,9 @@ export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue
   const { t } = useI18n();
   const notify = useToast();
   const p = usePlayer();
+  const { isFavorite, toggleFavorite } = usePlaylists();
   const { current, playing, state } = p;
+  const currentFav = current ? isFavorite(current.path) : false;
   const waiting = upcoming(state).length;
   const coverSrc = current?.cover && p.assetsReady ? convertFileSrc(current.cover) : "";
   const [coverError, setCoverError] = useState(false);
@@ -147,6 +150,15 @@ export function PlayerBar({ nowPlayingOpen, queueExpanded, onNowPlaying, onQueue
       </div>
 
       <div className="player__side">
+        <IconButton
+          icon={currentFav ? "heartFilled" : "heart"}
+          label={current ? t(currentFav ? "pl.unfavTrack" : "pl.favTrack", { title: current.title }) : t("pl.favGeneric")}
+          pressed={currentFav}
+          disabled={!current}
+          onClick={() => {
+            if (current) toggleFavorite(current.path);
+          }}
+        />
         <IconButton icon="lyrics" label={t("player.nowPlaying")} pressed={nowPlayingOpen} disabled={!current} onClick={onNowPlaying} />
         <IconButton icon="queue" label={t("player.queue", { n: waiting })} pressed={queueExpanded} onClick={onQueue} />
         {onMiniMode && <IconButton icon="miniPlayer" label={t("player.miniMode")} onClick={onMiniMode} />}
