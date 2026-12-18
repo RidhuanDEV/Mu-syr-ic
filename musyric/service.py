@@ -546,8 +546,9 @@ def _remove_paired_lrc(audio_path: Path, root: Path) -> int:
 
 def delete_track(raw_path: str, is_album_busy: Optional[Callable[[int], bool]] = None) -> Dict[str, Any]:
     """Permanently deletes one track (.m4a + paired .lrc), its DB row, and empty album folders."""
-    root = config.get_output_dir().resolve()
-    resolved = _validate_music_file(raw_path, root)
+    raw_root = config.get_output_dir()
+    root = raw_root.resolve()
+    resolved = _validate_music_file(raw_path, raw_root)
 
     row = db.get_track_by_path(resolved)
     if row is None:
@@ -587,7 +588,8 @@ def delete_album(collection_id: int, is_album_busy: Optional[Callable[[int], boo
     if is_album_busy is not None and is_album_busy(collection_id):
         raise RuntimeError(DELETE_ALBUM_BUSY)
 
-    root = config.get_output_dir().resolve()
+    raw_root = config.get_output_dir()
+    root = raw_root.resolve()
     rows = db.get_album_tracks_full(collection_id)
     if not rows:
         raise ValueError(ALBUM_NOT_IN_LIBRARY)
@@ -598,7 +600,7 @@ def delete_album(collection_id: int, is_album_busy: Optional[Callable[[int], boo
         raw = str(r["file_path"])
         p = Path(raw)
         if p.exists() or p.is_symlink():
-            resolved = _validate_music_file(raw, root)
+            resolved = _validate_music_file(raw, raw_root)
             any_inside = True
             validated.append((r, resolved))
         else:

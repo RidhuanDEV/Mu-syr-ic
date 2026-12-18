@@ -40,6 +40,7 @@ def _redirect_stdio() -> None:
 
 log = logging.getLogger("musyric.sidecar")
 _write_lock = threading.Lock()
+_shutdown_event = threading.Event()
 MAX_LINE = 1_000_000
 MAX_QUEUED_JOBS = 50
 YOUTUBE_HOSTS = {"www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
@@ -276,8 +277,15 @@ def _set_settings(params: Dict[str, Any]) -> Dict[str, Any]:
     return _publish_settings()
 
 
+def _shutdown(_params: Dict[str, Any]) -> Dict[str, Any]:
+    QUEUE.cancel(None)
+    _shutdown_event.set()
+    return {"shutting_down": True}
+
+
 METHODS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
     "ping": lambda _p: {"pong": True},
+    "shutdown": _shutdown,
     "albums": lambda p: service.list_albums(_require_str(p, "artist")),
     "tracks": _tracks,
     "download": _download,
@@ -333,6 +341,15 @@ def main() -> None:
         line = raw.strip()
         if line:
             threading.Thread(target=_handle, args=(line,), daemon=True).start()
+            if '"shutdown"' in line:
+                _shutdown_event.wait(timeout=0.5)
+                break
+        if _shutdown_event.is_set():
+            break
+    if _shutdown_event.is_set():
+        worker = QUEUE._worker
+        if worker is not None and worker.is_alive():
+            worker.join(timeout=0.5)
 
 
 if __name__ == "__main__":

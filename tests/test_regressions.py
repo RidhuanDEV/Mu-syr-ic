@@ -1129,6 +1129,44 @@ class DeleteTests(TempDirsTestCase):
         self.assertNotIn(t1.resolve(), paths)
         self.assertEqual(db.get_downloaded_track_keys(self.CID), {(1, 2)})
 
+    def test_delete_track_matches_windows_short_or_unresolved_db_path(self) -> None:
+        from musyric import service
+        t1 = self.audio_file("01 - Short Path.m4a")
+        short_alias = t1.parent.parent / "ALIAS~1" / t1.name
+        db.record_download(self.CID, "Pink Floyd", "The Wall", 1, "1979", short_alias.parent, 1, "Short Path", short_alias)
+
+        real_resolve = Path.resolve
+        alias_norm = db._norm_path(str(short_alias))
+
+        def fake_resolve(path_self: Path, *args, **kwargs) -> Path:
+            if db._norm_path(str(path_self)) == alias_norm:
+                return real_resolve(t1, *args, **kwargs)
+            return real_resolve(path_self, *args, **kwargs)
+
+        with mock.patch.object(Path, "resolve", new=fake_resolve):
+            res = service.delete_track(str(t1))
+
+        self.assertTrue(res["deleted_album"])
+        self.assertFalse(t1.exists())
+        self.assertEqual(db.get_all_tracks(), [])
+
+
+class SidecarShutdownTests(unittest.TestCase):
+    def test_shutdown_method_cancels_active_jobs_and_sets_event(self) -> None:
+        from musyric import sidecar
+        sidecar._shutdown_event.clear()
+        job = sidecar.Job(1, itunes_client.AlbumInfo(1, "A", "B", "", 1, "2020"), [(1, 1)], {}, state="queued")
+        sidecar.QUEUE._jobs.append(job)
+        try:
+            with mock.patch.object(sidecar, "_emit"):
+                res = sidecar.METHODS["shutdown"]({})
+            self.assertEqual(res, {"shutting_down": True})
+            self.assertTrue(sidecar._shutdown_event.is_set())
+            self.assertTrue(job.cancel.is_set())
+        finally:
+            sidecar._shutdown_event.clear()
+            sidecar.QUEUE._jobs.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

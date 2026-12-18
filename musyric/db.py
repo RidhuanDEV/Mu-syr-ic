@@ -22,6 +22,13 @@ def _norm_path(raw: str) -> str:
     return os.path.normcase(os.path.normpath(raw))
 
 
+def _canonical_norm(raw: str) -> str:
+    try:
+        return _norm_path(str(Path(raw).resolve()))
+    except OSError:
+        return _norm_path(raw)
+
+
 def _merge_album_into(conn: sqlite3.Connection, source_cid: int, target_cid: int) -> None:
     """Moves non-duplicate tracks from source_cid into target_cid and removes source_cid."""
     if source_cid == target_cid:
@@ -484,13 +491,18 @@ def update_track_durations(updates: List[Tuple[float, str]]) -> None:
 def get_track_by_path(file_path: Path) -> Optional[Dict[str, Any]]:
     """Returns the matching track row for an audio file path, or None."""
     init_db()
-    target = _norm_path(str(file_path))
+    raw_target = _norm_path(str(file_path))
+    resolved_target = _canonical_norm(str(file_path))
+    targets = {raw_target, resolved_target}
     with closing(get_connection()) as conn:
         rows = conn.execute(
             "SELECT id, collection_id, disc_number, track_number, title, file_path FROM tracks"
         ).fetchall()
     for r in rows:
-        if _norm_path(r["file_path"]) == target:
+        if _norm_path(r["file_path"]) in targets:
+            return dict(r)
+    for r in rows:
+        if _canonical_norm(r["file_path"]) == resolved_target:
             return dict(r)
     return None
 

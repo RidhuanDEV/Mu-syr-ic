@@ -1,16 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button } from "../../components/ui/Button";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n, type Lang, type MessageKey } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
 import { request, SERVER_MODE } from "../../lib/engine";
 import { logout, sessionStatus, setOfflineMode, syncLibrary, type Session } from "../../lib/remote";
-import { isSettings, isUpdateInfo, type Settings, type UpdateInfo } from "../../lib/types";
+import { isSettings, type Settings } from "../../lib/types";
 
 const QUALITY_HINT: Record<string, MessageKey> = { "128": "set.q128", "192": "set.q192", "256": "set.q256" };
 const LANGUAGES: readonly { value: Lang; label: string }[] = [
@@ -18,16 +19,59 @@ const LANGUAGES: readonly { value: Lang; label: string }[] = [
   { value: "en", label: "English" },
 ];
 
+const RELEASES_PAGE = "https://github.com/ilhamdsofyan/Mu-syr-ic/releases";
+
+type UpdateCheckResult = {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  notes: string | null;
+};
+
+type DownloadEvent =
+  | { event: "Started"; data: { content_length: number | null } }
+  | { event: "Progress"; data: { downloaded: number; content_length: number | null } }
+  | { event: "Verifying" }
+  | { event: "Finished"; data: { bytes: number } };
+
+type DownloadReady = {
+  version: string;
+  bytes: number;
+};
+
+type UpdaterPhase =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "installing"
+  | "error";
+
+const formatMb = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
+
 type Props = { settings: Settings | null; downloadsActive: boolean; onReplayTour: () => void; offline?: boolean };
 
 export function SettingsView({ settings, downloadsActive, onReplayTour, offline = false }: Props) {
   const { t, engine, lang, setLang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState("0.1.0");
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [version, setVersion] = useState("0.1.3");
+
+  const [updaterPhase, setUpdaterPhase] = useState<UpdaterPhase>("idle");
+  const [failedOp, setFailedOp] = useState<"check" | "download" | "install" | null>(null);
+  const [latestVersion, setLatestVersion] = useState<string | null>(null);
+  const [releaseUrl, setReleaseUrl] = useState(RELEASES_PAGE);
+  const [downloadedBytes, setDownloadedBytes] = useState(0);
+  const [totalBytes, setTotalBytes] = useState<number | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [confirmInstallOpen, setConfirmInstallOpen] = useState(false);
+
+  const downloadsActiveRef = useRef(downloadsActive);
+  downloadsActiveRef.current = downloadsActive;
   const notify = useToast();
 
   useEffect(() => {
@@ -52,16 +96,106 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
     if (typeof picked === "string") await save({ music_dir: picked }, t("set.folderSaved"));
   }
 
+  const updaterBusy =
+    updaterPhase === "checking" ||
+    updaterPhase === "downloading" ||
+    updaterPhase === "verifying" ||
+    updaterPhase === "installing";
+
+  function translateUpdaterError(err: unknown): string {
+    const raw = errorText(err);
+    const stripped = raw.startsWith("UPDATER_FAILED: ") ? raw.slice("UPDATER_FAILED: ".length) : raw;
+    return engine(stripped);
+  }
+
   async function checkUpdate() {
-    setCheckingUpdate(true);
+    if (updaterBusy) return;
+    setUpdaterPhase("checking");
     setUpdateError(null);
+    setFailedOp(null);
     try {
-      const info = await request("check_update", { current_version: version }, isUpdateInfo);
-      setUpdateInfo(info);
+      const info = await invoke<UpdateCheckResult>("updater_check");
+      setLatestVersion(info.latest_version);
+      setReleaseUrl(info.release_url);
+      setUpdaterPhase(info.has_update ? "available" : "up_to_date");
     } catch (err) {
-      setUpdateError(engine(errorText(err)));
-    } finally {
-      setCheckingUpdate(false);
+      setFailedOp("check");
+      setUpdateError(translateUpdaterError(err));
+      setUpdaterPhase("error");
+    }
+  }
+
+  async function runInstall() {
+    if (updaterPhase === "installing") return;
+    setConfirmInstallOpen(false);
+    setUpdaterPhase("installing");
+    setUpdateError(null);
+    setFailedOp(null);
+    try {
+      await invoke("updater_install");
+    } catch (err) {
+      setFailedOp("install");
+      setUpdateError(translateUpdaterError(err));
+      setUpdaterPhase("error");
+    }
+  }
+
+  async function downloadAndInstall() {
+    if (updaterBusy) return;
+    setUpdaterPhase("downloading");
+    setDownloadedBytes(0);
+    setTotalBytes(null);
+    setUpdateError(null);
+    setFailedOp(null);
+
+    const onEvent = new Channel<DownloadEvent>();
+    onEvent.onmessage = (msg) => {
+      switch (msg.event) {
+        case "Started":
+          setTotalBytes(msg.data.content_length);
+          break;
+        case "Progress":
+          setDownloadedBytes(msg.data.downloaded);
+          setTotalBytes(msg.data.content_length);
+          break;
+        case "Verifying":
+          setUpdaterPhase("verifying");
+          break;
+        case "Finished":
+          setDownloadedBytes(msg.data.bytes);
+          setTotalBytes(msg.data.bytes);
+          break;
+      }
+    };
+
+    try {
+      const ready = await invoke<DownloadReady>("updater_download", { onEvent });
+      setLatestVersion(ready.version);
+      if (downloadsActiveRef.current) {
+        setUpdaterPhase("ready");
+        setConfirmInstallOpen(true);
+      } else {
+        await runInstall();
+      }
+    } catch (err) {
+      setFailedOp("download");
+      setUpdateError(translateUpdaterError(err));
+      setUpdaterPhase("error");
+    }
+  }
+
+  function retryUpdate() {
+    if (updaterBusy) return;
+    if (failedOp === "download") {
+      void downloadAndInstall();
+    } else if (failedOp === "install") {
+      if (downloadsActiveRef.current) {
+        setConfirmInstallOpen(true);
+      } else {
+        void runInstall();
+      }
+    } else {
+      void checkUpdate();
     }
   }
 
@@ -69,6 +203,11 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
     void invoke("open_release_url", { url }).catch((err: unknown) =>
       notify({ message: engine(errorText(err)), tone: "error", key: "update-open" }));
   }
+
+  const targetVer = latestVersion ?? version;
+  const knownTotal = totalBytes !== null && totalBytes > 0;
+  const pct = knownTotal ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+  const showProgressBar = updaterPhase === "downloading" || updaterPhase === "verifying";
 
   return (
     <main className="library page-full settings">
@@ -117,28 +256,91 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
           <h3 id="set-updates">{t("set.updates")}</h3>
           <p className="muted">{t("set.version", { v: version })}</p>
           <div className="settings__row">
-            <Button onClick={() => void checkUpdate()} busy={checkingUpdate}>
-              {checkingUpdate ? t("set.checkingUpdate") : t("set.checkUpdate")}
+            <Button onClick={() => void checkUpdate()} busy={updaterPhase === "checking"} disabled={updaterBusy}>
+              {updaterPhase === "checking" ? t("set.checkingUpdate") : t("set.checkUpdate")}
             </Button>
-            {updateInfo?.has_update && (
-              <>
-                <Button variant="primary" onClick={() => openRelease(updateInfo.download_url ?? updateInfo.release_url)}>
-                  {t("set.downloadUpdate", { v: updateInfo.latest_version })}
-                </Button>
-                <Button variant="ghost" onClick={() => openRelease(updateInfo.release_url)}>
-                  {t("set.releaseNotes")}
-                </Button>
-              </>
+            {(updaterPhase === "available" || updaterPhase === "downloading" || updaterPhase === "verifying") && (
+              <Button
+                variant="primary"
+                busy={updaterPhase === "downloading" || updaterPhase === "verifying"}
+                disabled={updaterBusy}
+                onClick={() => void downloadAndInstall()}
+              >
+                {updaterPhase === "verifying"
+                  ? t("set.verifyingUpdate")
+                  : updaterPhase === "downloading"
+                    ? t("set.downloadingUpdate", { v: targetVer })
+                    : t("set.downloadUpdate", { v: targetVer })}
+              </Button>
+            )}
+            {(updaterPhase === "ready" || updaterPhase === "installing") && (
+              <Button
+                variant="primary"
+                busy={updaterPhase === "installing"}
+                disabled={updaterBusy}
+                onClick={() => (downloadsActive ? setConfirmInstallOpen(true) : void runInstall())}
+              >
+                {updaterPhase === "installing"
+                  ? t("set.installingUpdate", { v: targetVer })
+                  : t("set.installNow", { v: targetVer })}
+              </Button>
+            )}
+            {updaterPhase === "error" && (
+              <Button variant="primary" disabled={updaterBusy} onClick={retryUpdate}>
+                {t("set.retryUpdate")}
+              </Button>
+            )}
+            {(updaterPhase === "available" || updaterPhase === "ready" || updaterPhase === "error") && (
+              <Button variant="ghost" disabled={updaterBusy} onClick={() => openRelease(releaseUrl)}>
+                {t("set.releaseNotes")}
+              </Button>
             )}
           </div>
-          {updateInfo && (
-            <p className="muted" role="status">
-              {updateInfo.has_update
-                ? t("set.updateAvailable", { v: updateInfo.latest_version })
-                : t("set.upToDate", { v: updateInfo.latest_version })}
-            </p>
+
+          {showProgressBar && (
+            <div className="update-progress" aria-live="polite">
+              <div
+                className="update-progress__track"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={updaterPhase === "downloading" && knownTotal ? pct : undefined}
+              >
+                <div
+                  className={updaterPhase === "downloading" && knownTotal
+                    ? "update-progress__fill"
+                    : "update-progress__fill update-progress__fill--indeterminate"}
+                  style={updaterPhase === "downloading" && knownTotal ? { width: `${pct}%` } : undefined}
+                />
+              </div>
+              <p className="muted num">
+                {updaterPhase === "verifying"
+                  ? t("set.verifyingUpdate")
+                  : knownTotal
+                    ? t("set.downloadingPct", {
+                      v: targetVer,
+                      pct,
+                      done: formatMb(downloadedBytes),
+                      total: formatMb(totalBytes),
+                    })
+                    : t("set.downloadingUnknown", { v: targetVer, done: formatMb(downloadedBytes) })}
+              </p>
+            </div>
           )}
-          {updateError && <p className="error" role="alert">{updateError}</p>}
+
+          {updaterPhase === "up_to_date" && (
+            <p className="muted" role="status">{t("set.upToDate", { v: targetVer })}</p>
+          )}
+          {updaterPhase === "available" && (
+            <p className="muted" role="status">{t("set.updateAvailable", { v: targetVer })}</p>
+          )}
+          {updaterPhase === "ready" && (
+            <p className="muted" role="status">{t("set.updateReady", { v: targetVer })}</p>
+          )}
+          {updaterPhase === "installing" && (
+            <p className="muted" role="status">{t("set.installingUpdate", { v: targetVer })}</p>
+          )}
+          {updaterPhase === "error" && updateError && <p className="error" role="alert">{updateError}</p>}
         </section>
         )}
 
@@ -152,6 +354,17 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
         )}
       </div>
       {error && <p className="error settings-stack__error" role="alert">{error}</p>}
+      <ConfirmDialog
+        open={confirmInstallOpen}
+        title={t("set.confirmInstallTitle")}
+        body={t("set.confirmInstallBody")}
+        confirmLabel={t("set.confirmInstallAction")}
+        cancelLabel={t("set.confirmInstallWait")}
+        confirmVariant="primary"
+        busy={updaterPhase === "installing"}
+        onConfirm={() => void runInstall()}
+        onCancel={() => setConfirmInstallOpen(false)}
+      />
     </main>
   );
 }

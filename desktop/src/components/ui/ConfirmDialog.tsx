@@ -9,6 +9,7 @@ type Props = {
   error?: string | null;
   confirmLabel: string;
   cancelLabel: string;
+  confirmVariant?: "danger" | "primary";
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -22,6 +23,7 @@ export function ConfirmDialog({
   error,
   confirmLabel,
   cancelLabel,
+  confirmVariant = "danger",
   busy = false,
   onConfirm,
   onCancel,
@@ -67,7 +69,7 @@ export function ConfirmDialog({
           >
             {cancelLabel}
           </button>
-          <Button variant="danger" busy={busy} onClick={onConfirm}>
+          <Button variant={confirmVariant} busy={busy} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </div>

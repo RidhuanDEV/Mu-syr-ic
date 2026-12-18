@@ -1484,3 +1484,37 @@ kbd {
 .lib-group__head[data-menu-open="true"] {
   background: var(--md-surface-container-high);
 }
+
+.update-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 420px;
+}
+.update-progress__track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--md-surface-container-high);
+}
+.update-progress__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--md-primary), var(--md-tertiary));
+  transition: width 160ms ease;
+}
+.update-progress__fill--indeterminate {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  animation: update-indeterminate 1.2s ease-in-out infinite;
+}
+@keyframes update-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-progress__fill { transition: none; }
+  .update-progress__fill--indeterminate { width: 100%; animation: none; opacity: 0.7; }
+}
