@@ -8,7 +8,7 @@
 
     <application>
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name="com.musyric.audio.MusyricUpdateFileProvider"
             android:authorities="${applicationId}.musyric.updateprovider"
             android:exported="false"
             android:grantUriPermissions="true">
