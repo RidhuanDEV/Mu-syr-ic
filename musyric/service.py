@@ -4,7 +4,7 @@ import re
 import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 import requests
 
@@ -27,6 +27,10 @@ PARTIAL_DIR_NAME = ".musyric-partial"
 UNCERTAIN_MATCH = "Uncertain YouTube match. Listen to check it is the right song."
 LENGTH_MISMATCH = "The audio length differs from the album version, so synced lyrics may be off."
 FILE_IN_USE = "Could not replace the file because it is currently in use. Stop playback and try again."
+DELETE_FILE_IN_USE = "Could not delete the file because it is currently in use. Stop playback and try again."
+DELETE_ALBUM_BUSY = "Wait for this album's download to finish before deleting it."
+TRACK_NOT_IN_LIBRARY = "That track is not in your library."
+ALBUM_NOT_IN_LIBRARY = "That album is not in your library."
 
 
 def _audio_seconds(path: Path) -> Optional[float]:
@@ -237,6 +241,17 @@ def _track_seconds(mp4_cls: Any, path: Path) -> Optional[float]:
         return None
 
 
+def _track_size_bytes(path: Path) -> int:
+    try:
+        total = path.stat().st_size
+        lrc = path.with_suffix(".lrc")
+        if lrc.is_file() and not lrc.is_symlink():
+            total += lrc.stat().st_size
+        return total
+    except OSError:
+        return 0
+
+
 def library_snapshot(sync: bool = True) -> Dict[str, Any]:
     """Albums and all playable tracks inside the active music folder, fetched in one sync + query pass."""
     if sync:
@@ -283,6 +298,7 @@ def library_snapshot(sync: bool = True) -> Dict[str, Any]:
             "path": str(path),
             "cover": str(cover) if cover.is_file() else None,
             "has_lyrics": path.with_suffix(".lrc").is_file(),
+            "size_bytes": _track_size_bytes(path),
         })
 
     if backfill:
@@ -315,6 +331,7 @@ def library_tracks(collection_id: int) -> List[Dict[str, Any]]:
             "disc": r["disc_number"], "track": r["track_number"], "title": r["title"], "path": str(path),
             "cover": str(cover) if cover.is_file() else None,
             "has_lyrics": path.with_suffix(".lrc").is_file(),
+            "size_bytes": _track_size_bytes(path),
         })
     return result
 
@@ -428,6 +445,221 @@ def refetch_lyrics(raw_path: str) -> Dict[str, Optional[str]]:
             except Exception:
                 pass
     return read_lyrics(str(path))
+
+
+_COVER_NAMES = {"cover.jpg", "cover.jpeg", "cover.png"}
+
+
+def _has_symlink_component(path: Path, raw_root: Path, resolved_root: Path) -> bool:
+    cur = path
+    while True:
+        try:
+            if cur.is_symlink():
+                return True
+        except OSError:
+            return True
+        if cur == raw_root or cur == resolved_root or cur.parent == cur:
+            break
+        cur = cur.parent
+    return False
+
+
+def _validate_music_file(raw_path: str, root: Optional[Path] = None) -> Path:
+    """Validates an audio file path strictly inside `music_dir`, rejecting traversal and symlinks."""
+    if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+        raise ValueError("That track is not in your music folder.")
+    p = Path(raw_path)
+    if ".." in p.parts:
+        raise ValueError("That track is not in your music folder.")
+    raw_root = root or config.get_output_dir()
+    base = raw_root.resolve()
+    try:
+        if _has_symlink_component(p, raw_root, base):
+            raise ValueError("That track is not in your music folder.")
+        resolved = p.resolve()
+        if (
+            resolved == base
+            or not resolved.is_relative_to(base)
+            or resolved.suffix.lower() != f".{config.AUDIO_FORMAT}"
+            or not resolved.is_file()
+        ):
+            raise ValueError("That track is not in your music folder.")
+    except OSError as err:
+        raise ValueError("That track is not in your music folder.") from err
+    return resolved
+
+
+def _cleanup_empty_album_dirs(album_dir: Path, root: Path) -> None:
+    """Removes cover art and empty album/artist folders only when zero other files remain."""
+    try:
+        if not album_dir.exists() or not album_dir.is_dir() or album_dir.is_symlink():
+            return
+        resolved_album = album_dir.resolve()
+        if resolved_album == root or not resolved_album.is_relative_to(root):
+            return
+        entries = list(album_dir.iterdir())
+        covers_to_remove: List[Path] = []
+        partial_dirs: List[Path] = []
+        for entry in entries:
+            if entry.is_symlink():
+                return
+            if entry.is_file() and entry.name.lower() in _COVER_NAMES:
+                covers_to_remove.append(entry)
+                continue
+            if entry.is_dir() and entry.name == PARTIAL_DIR_NAME:
+                if any(entry.iterdir()):
+                    return
+                partial_dirs.append(entry)
+                continue
+            return
+        for cov in covers_to_remove:
+            cov.unlink(missing_ok=True)
+        for pdir in partial_dirs:
+            pdir.rmdir()
+        album_dir.rmdir()
+
+        artist_dir = album_dir.parent
+        if (
+            artist_dir.exists()
+            and artist_dir.is_dir()
+            and not artist_dir.is_symlink()
+            and artist_dir.resolve() != root
+            and artist_dir.resolve().is_relative_to(root)
+            and not any(artist_dir.iterdir())
+        ):
+            artist_dir.rmdir()
+    except OSError:
+        pass
+
+
+def _remove_paired_lrc(audio_path: Path, root: Path) -> int:
+    lrc = audio_path.with_suffix(".lrc")
+    try:
+        if lrc.exists() and not lrc.is_symlink() and lrc.is_file() and lrc.resolve().is_relative_to(root):
+            size = lrc.stat().st_size
+            os.remove(lrc)
+            return size
+    except OSError:
+        pass
+    return 0
+
+
+def delete_track(raw_path: str, is_album_busy: Optional[Callable[[int], bool]] = None) -> Dict[str, Any]:
+    """Permanently deletes one track (.m4a + paired .lrc), its DB row, and empty album folders."""
+    root = config.get_output_dir().resolve()
+    resolved = _validate_music_file(raw_path, root)
+
+    row = db.get_track_by_path(resolved)
+    if row is None:
+        db.sync_from_disk()
+        row = db.get_track_by_path(resolved)
+    if row is None:
+        raise ValueError(TRACK_NOT_IN_LIBRARY)
+
+    cid = int(row["collection_id"])
+    if is_album_busy is not None and is_album_busy(cid):
+        raise RuntimeError(DELETE_ALBUM_BUSY)
+
+    try:
+        m4a_size = resolved.stat().st_size
+    except OSError:
+        m4a_size = 0
+
+    try:
+        os.remove(resolved)
+    except OSError as err:
+        raise RuntimeError(DELETE_FILE_IN_USE) from err
+
+    lrc_size = _remove_paired_lrc(resolved, root)
+    db_res = db.delete_tracks_by_ids([int(row["id"])], [cid])
+    _cleanup_empty_album_dirs(resolved.parent, root)
+
+    return {
+        "collection_id": cid,
+        "deleted_paths": [str(resolved)],
+        "deleted_album": db_res["deleted_albums"] > 0,
+        "freed_bytes": m4a_size + lrc_size,
+    }
+
+
+def delete_album(collection_id: int, is_album_busy: Optional[Callable[[int], bool]] = None) -> Dict[str, Any]:
+    """Permanently deletes every track in an album, its DB rows, and empty album folders."""
+    if is_album_busy is not None and is_album_busy(collection_id):
+        raise RuntimeError(DELETE_ALBUM_BUSY)
+
+    root = config.get_output_dir().resolve()
+    rows = db.get_album_tracks_full(collection_id)
+    if not rows:
+        raise ValueError(ALBUM_NOT_IN_LIBRARY)
+
+    validated: List[Tuple[Dict[str, Any], Optional[Path]]] = []
+    any_inside = False
+    for r in rows:
+        raw = str(r["file_path"])
+        p = Path(raw)
+        if p.exists() or p.is_symlink():
+            resolved = _validate_music_file(raw, root)
+            any_inside = True
+            validated.append((r, resolved))
+        else:
+            try:
+                rp = p.resolve()
+                if ".." not in p.parts and rp != root and rp.is_relative_to(root):
+                    any_inside = True
+                    validated.append((r, None))
+                else:
+                    raise ValueError("That track is not in your music folder.")
+            except OSError as err:
+                raise ValueError("That track is not in your music folder.") from err
+
+    if not any_inside:
+        raise ValueError("That track is not in your music folder.")
+
+    deleted_ids: List[int] = []
+    deleted_paths: List[str] = []
+    locked_paths: List[str] = []
+    album_dirs: List[Path] = []
+    freed_bytes = 0
+
+    for r, resolved in validated:
+        if resolved is None:
+            deleted_ids.append(int(r["id"]))
+            parent = Path(str(r["file_path"])).resolve().parent
+            if parent not in album_dirs:
+                album_dirs.append(parent)
+            continue
+        try:
+            m4a_size = resolved.stat().st_size
+        except OSError:
+            m4a_size = 0
+        try:
+            os.remove(resolved)
+        except OSError:
+            locked_paths.append(str(resolved))
+            continue
+        freed_bytes += m4a_size + _remove_paired_lrc(resolved, root)
+        deleted_ids.append(int(r["id"]))
+        deleted_paths.append(str(resolved))
+        if resolved.parent not in album_dirs:
+            album_dirs.append(resolved.parent)
+
+    if deleted_ids:
+        db_res = db.delete_tracks_by_ids(deleted_ids, [collection_id])
+    else:
+        db_res = {"deleted_tracks": 0, "deleted_albums": 0}
+
+    if not locked_paths:
+        for album_dir in album_dirs:
+            _cleanup_empty_album_dirs(album_dir, root)
+    else:
+        raise RuntimeError(DELETE_FILE_IN_USE)
+
+    return {
+        "collection_id": collection_id,
+        "deleted_paths": deleted_paths,
+        "deleted_album": db_res["deleted_albums"] > 0,
+        "freed_bytes": freed_bytes,
+    }
 
 
 GITHUB_REPO = "ilhamdsofyan/Mu-syr-ic"

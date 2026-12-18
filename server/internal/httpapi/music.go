@@ -50,6 +50,9 @@ type TrackPathInput struct {
 		Path string `json:"path" minLength:"1" maxLength:"1000"`
 	}
 }
+type CollectionIDInput struct {
+	CollectionID int64 `path:"collection_id"`
+}
 
 // DownloadJob is the client view of a job: no request internals, lease or generation.
 type DownloadJob struct {
@@ -151,6 +154,14 @@ func (s *Server) mountMusic() {
 	})
 	register[TrackPathInput, json.RawMessage](s, "music.lyrics.refetch", func(ctx context.Context, in *TrackPathInput, actor *Actor) (Success[json.RawMessage], error) {
 		out, err := s.Music.Lyrics(ctx, actor.ID, "refetch_lyrics", in.Body.Path, nil)
+		return ok(out), err
+	})
+	register[TrackPathQuery, json.RawMessage](s, "music.track.delete", func(ctx context.Context, in *TrackPathQuery, actor *Actor) (Success[json.RawMessage], error) {
+		out, err := s.Music.DeleteTrack(ctx, actor.ID, in.Path)
+		return ok(out), err
+	})
+	register[CollectionIDInput, json.RawMessage](s, "music.album.delete", func(ctx context.Context, in *CollectionIDInput, actor *Actor) (Success[json.RawMessage], error) {
+		out, err := s.Music.DeleteAlbum(ctx, actor.ID, in.CollectionID)
 		return ok(out), err
 	})
 	s.mountMusicFile()

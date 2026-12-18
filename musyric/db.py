@@ -480,6 +480,66 @@ def update_track_durations(updates: List[Tuple[float, str]]) -> None:
     with closing(get_connection()) as conn, conn:
         conn.executemany("UPDATE tracks SET duration = ? WHERE file_path = ?", updates)
 
+
+def get_track_by_path(file_path: Path) -> Optional[Dict[str, Any]]:
+    """Returns the matching track row for an audio file path, or None."""
+    init_db()
+    target = _norm_path(str(file_path))
+    with closing(get_connection()) as conn:
+        rows = conn.execute(
+            "SELECT id, collection_id, disc_number, track_number, title, file_path FROM tracks"
+        ).fetchall()
+    for r in rows:
+        if _norm_path(r["file_path"]) == target:
+            return dict(r)
+    return None
+
+
+def get_album_tracks_full(collection_id: int) -> List[Dict[str, Any]]:
+    """Returns all track rows recorded for an album, including entries whose files are missing on disk."""
+    init_db()
+    with closing(get_connection()) as conn:
+        rows = conn.execute(
+            "SELECT id, collection_id, disc_number, track_number, title, file_path "
+            "FROM tracks WHERE collection_id = ? ORDER BY disc_number, track_number",
+            (collection_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_tracks_by_ids(track_ids: List[int], collection_ids: Optional[List[int]] = None) -> Dict[str, int]:
+    """Deletes the given track ids and removes any affected albums left without tracks."""
+    init_db()
+    deleted_tracks = 0
+    deleted_albums = 0
+    with closing(get_connection()) as conn, conn:
+        if track_ids:
+            placeholders = ",".join("?" for _ in track_ids)
+            cur = conn.execute(f"DELETE FROM tracks WHERE id IN ({placeholders})", tuple(track_ids))
+            deleted_tracks = cur.rowcount
+        if collection_ids:
+            c_placeholders = ",".join("?" for _ in collection_ids)
+            cur = conn.execute(
+                f"""
+                DELETE FROM albums
+                WHERE collection_id IN ({c_placeholders})
+                  AND NOT EXISTS (
+                      SELECT 1 FROM tracks WHERE tracks.collection_id = albums.collection_id
+                  )
+                """,
+                tuple(collection_ids),
+            )
+            deleted_albums = cur.rowcount
+        else:
+            cur = conn.execute("""
+                DELETE FROM albums
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM tracks WHERE tracks.collection_id = albums.collection_id
+                )
+            """)
+            deleted_albums = cur.rowcount
+    return {"deleted_tracks": deleted_tracks, "deleted_albums": deleted_albums}
+
 def get_all_history(sync: bool = True) -> List[Dict[str, Any]]:
     """Returns all downloaded albums with their track counts from SQLite."""
     init_db()

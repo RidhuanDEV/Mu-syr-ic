@@ -197,3 +197,16 @@ func TestDownloadParamsCarryTheAppsItunesAnswers(t *testing.T) {
 		t.Fatalf("answers must be stored with the queued job: %s %v", raw, err)
 	}
 }
+
+func TestDeleteValidatesInputAndCollectionID(t *testing.T) {
+	svc := &Service{Engine: Engine{DataDir: t.TempDir()}}
+	uid := uuid.NewString()
+	for _, bad := range []string{"", "../x.m4a", "a/../../x.m4a", "/etc/x.m4a", "a\\b.m4a", "a/b.exe"} {
+		if _, err := svc.DeleteTrack(t.Context(), uid, bad); err == nil {
+			t.Fatalf("expected error for bad path %q", bad)
+		}
+	}
+	if _, err := svc.DeleteAlbum(t.Context(), uid, 0); err == nil {
+		t.Fatal("expected error for collection_id 0")
+	}
+}

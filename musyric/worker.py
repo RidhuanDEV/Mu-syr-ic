@@ -69,8 +69,16 @@ def _relativize(data: Any, root: Path) -> Any:
     if isinstance(data, list):
         return [_relativize(item, root) for item in data]
     if isinstance(data, dict):
-        return {k: (to_relative(v, root) if k in PATH_KEYS and isinstance(v, str) else _relativize(v, root))
-                for k, v in data.items()}
+        out: Dict[str, Any] = {}
+        for k, v in data.items():
+            if k in PATH_KEYS and isinstance(v, str):
+                out[k] = to_relative(v, root)
+            elif k == "deleted_paths" and isinstance(v, list):
+                rels = [to_relative(item, root) if isinstance(item, str) else None for item in v]
+                out[k] = [r for r in rels if r is not None]
+            else:
+                out[k] = _relativize(v, root)
+        return out
     return data
 
 
@@ -125,6 +133,8 @@ def _methods(root: Path) -> Dict[str, Callable[[Dict[str, Any]], Any]]:
         "save_lyrics": lambda p: service.save_lyrics(path_param(p), sidecar._require_str(p, "text", max_len=60_000)),
         "save_lyrics_offset": lambda p: service.save_lyrics_offset(path_param(p), sidecar._require_int(p, "offset_ms")),
         "refetch_lyrics": lambda p: service.refetch_lyrics(path_param(p)),
+        "delete_track": lambda p: service.delete_track(path_param(p)),
+        "delete_album": lambda p: service.delete_album(sidecar._require_int(p, "collection_id")),
         "settings": lambda _p: service.settings_dict(),
         "set_quality": _set_quality,
     }

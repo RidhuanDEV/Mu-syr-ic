@@ -163,13 +163,19 @@ export function syncLibrary(): Promise<void> {
   if (offlineMode) return Promise.reject(new Error(OFFLINE_MODE_BLOCKED));
   syncing ??= (async () => {
     try {
+      const previous = serverLibrary;
       const list = await api("GET", "/api/music/library");
       if (!listOf(isLibrarySong)(list)) throw new Error("Unexpected answer from the server.");
+      const nextPaths = new Set(list.map((s) => s.path));
+      const removed = previous.filter((s) => !nextPaths.has(s.path)).map((s) => s.path);
       serverLibrary = list;
       try {
         window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(list));
       } catch {
         // cache full or unavailable: the next start syncs again
+      }
+      if (removed.length > 0) {
+        await call("remote_delete_local", { paths: removed }).catch(() => undefined);
       }
       const result = await call("remote_sync", { files: list.flatMap(filesOf), force: false });
       if (!isSyncResult(result)) throw new Error("Unexpected answer from the app.");
@@ -193,12 +199,14 @@ type ScannedTrack = {
   title: string;
   cover: string | null;
   has_lyrics: boolean;
+  size_bytes?: number;
 };
 
 const isScannedTrack = (v: unknown): v is ScannedTrack =>
   isObject(v) && isStr(v.path) && isStr(v.artist) && isStr(v.album) &&
   isInt(v.disc) && isInt(v.track) && isStr(v.title) &&
-  (v.cover === null || isStr(v.cover)) && typeof v.has_lyrics === "boolean";
+  (v.cover === null || isStr(v.cover)) && typeof v.has_lyrics === "boolean" &&
+  (v.size_bytes === undefined || typeof v.size_bytes === "number");
 
 /** Stable negative collection_id for tracks discovered directly from disk without a cached iTunes id. */
 function localAlbumId(artist: string, album: string): number {
@@ -254,6 +262,7 @@ async function localSongs(): Promise<LibrarySong[]> {
           cover: item.cover ? toLocal(item.cover) : null,
           has_lyrics: item.has_lyrics,
           duration: null,
+          size_bytes: item.size_bytes,
         });
       }
     }
@@ -480,7 +489,41 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
     case "library_tracks": {
       const id = params.collection_id;
       return (await localSongs()).filter((s) => s.collection_id === id)
-        .map(({ disc, track: number, title, path, cover, has_lyrics }) => ({ disc, track: number, title, path, cover, has_lyrics }));
+        .map(({ disc, track: number, title, path, cover, has_lyrics, size_bytes }) => ({ disc, track: number, title, path, cover, has_lyrics, size_bytes }));
+    }
+    case "delete_track": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
+      const path = isStr(params.path) ? params.path : "";
+      const rel = toRelative(path);
+      const res = await api("DELETE", `/api/music/track?path=${encodeURIComponent(rel)}`);
+      if (!isObject(res)) throw new Error("Unexpected answer from the server.");
+      const rawPaths = listOf(isStr)(res.deleted_paths) ? res.deleted_paths : [rel];
+      await call("remote_delete_local", { paths: rawPaths }).catch(() => undefined);
+      const deletedSet = new Set(rawPaths);
+      serverLibrary = serverLibrary.filter((s) => !deletedSet.has(s.path));
+      try {
+        window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(serverLibrary));
+      } catch {
+        // ignore cache write failure
+      }
+      return { ...res, deleted_paths: rawPaths.map(toLocal) };
+    }
+    case "delete_album": {
+      if (offlineMode) throw new Error(OFFLINE_MODE_BLOCKED);
+      const id = isInt(params.collection_id) ? params.collection_id : 0;
+      const res = await api("DELETE", `/api/music/albums/${id}`);
+      if (!isObject(res)) throw new Error("Unexpected answer from the server.");
+      const fallback = serverLibrary.filter((s) => s.collection_id === id).map((s) => s.path);
+      const rawPaths = listOf(isStr)(res.deleted_paths) ? res.deleted_paths : fallback;
+      await call("remote_delete_local", { paths: rawPaths }).catch(() => undefined);
+      const deletedSet = new Set(rawPaths);
+      serverLibrary = serverLibrary.filter((s) => s.collection_id !== id && !deletedSet.has(s.path));
+      try {
+        window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(serverLibrary));
+      } catch {
+        // ignore cache write failure
+      }
+      return { ...res, deleted_paths: rawPaths.map(toLocal) };
     }
     case "lyrics":
       return readLyrics(isStr(params.path) ? params.path : "");

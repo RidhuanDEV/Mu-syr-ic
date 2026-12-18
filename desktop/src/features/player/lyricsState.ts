@@ -20,6 +20,28 @@ export function readSongOffsetMs(path: string): number {
   return readOffsets()[path] ?? 0;
 }
 
+const normOffsetPath = (p: string): string => p.replace(/\\/g, "/").toLowerCase();
+
+export function clearSongOffsets(paths: readonly string[]): void {
+  if (paths.length === 0) return;
+  try {
+    const all = readOffsets();
+    const targetNorms = new Set(paths.map(normOffsetPath));
+    let changed = false;
+    for (const key of Object.keys(all)) {
+      if (targetNorms.has(normOffsetPath(key))) {
+        delete all[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      window.localStorage.setItem(OFFSET_STORAGE_KEY, JSON.stringify(all));
+    }
+  } catch {
+    // ignore storage failures
+  }
+}
+
 /** The user's timing nudge for one song, in milliseconds (positive = lyrics sooner), remembered per file. */
 export function useLyricOffset(path: string): [number, (ms: number) => void] {
   const [ms, setMs] = useState(() => readSongOffsetMs(path));

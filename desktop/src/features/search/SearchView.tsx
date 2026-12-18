@@ -23,16 +23,24 @@ const isQueued = (v: unknown): v is { job_id: number; position: number } =>
 export const progressKey = (collectionId: number, disc: number, track: number): string => `${collectionId}:${disc}-${track}`;
 
 
+export type DeletedLibrarySignal = {
+  version: number;
+  collectionId?: number;
+  deletedCount?: number;
+  deletedAlbum?: boolean;
+};
+
 type Props = {
   active: boolean;
   engineReady: boolean;
   progress: ReadonlyMap<string, TrackProgress>;
   jobs: QueueJob[];
   lastSummary: DownloadSummary | null;
+  deletedSignal?: DeletedLibrarySignal;
   backRef?: { current: (() => boolean) | null };
 };
 
-export function SearchView({ active, engineReady, progress, jobs, lastSummary, backRef }: Props) {
+export function SearchView({ active, engineReady, progress, jobs, lastSummary, deletedSignal, backRef }: Props) {
   const { t, engine } = useI18n();
   const [query, setQuery] = useState("");
   const [lastArtist, setLastArtist] = useState("");
@@ -102,6 +110,29 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, b
   useEffect(() => {
     if (lastSummary && selected && lastSummary.collection_id === selected.collection_id) void loadTracks(selected, false);
   }, [lastSummary, selected, loadTracks]);
+
+  // Refresh "On disk" marks and album badges after songs or albums are deleted in Library.
+  useEffect(() => {
+    if (!deletedSignal || deletedSignal.version === 0) return;
+    if (deletedSignal.collectionId !== undefined) {
+      const targetId = deletedSignal.collectionId;
+      const drop = deletedSignal.deletedCount ?? 0;
+      setAlbums((prev) => {
+        if (prev.state !== "ok") return prev;
+        return {
+          state: "ok",
+          data: prev.data.map((a) => {
+            if (a.collection_id !== targetId) return a;
+            const nextCount = deletedSignal.deletedAlbum ? 0 : Math.max(0, a.downloaded_count - drop);
+            return { ...a, downloaded_count: nextCount, is_complete: nextCount >= a.track_count && a.track_count > 0 };
+          }),
+        };
+      });
+    }
+    if (selected && (deletedSignal.collectionId === undefined || selected.collection_id === deletedSignal.collectionId)) {
+      void loadTracks(selected, false);
+    }
+  }, [deletedSignal, selected, loadTracks]);
 
   async function runSearch(artist: string) {
     if (!artist) return;

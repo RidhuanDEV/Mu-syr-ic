@@ -143,6 +143,13 @@ class DownloadQueue:
         with self._lock:
             return any(j.state in ("queued", "running") for j in self._jobs)
 
+    def has_active_album(self, collection_id: int) -> bool:
+        with self._lock:
+            return any(
+                j.state in ("queued", "running") and j.album.collection_id == collection_id
+                for j in self._jobs
+            )
+
     def add(self, album: AlbumInfo, keys: List[Key], urls: Dict[Key, str]) -> Dict[str, Any]:
         with self._lock:
             active = [j for j in self._jobs if j.state in ("queued", "running")]
@@ -286,6 +293,8 @@ METHODS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
     "save_lyrics": lambda p: service.save_lyrics(_require_str(p, "path", max_len=1000), _require_str(p, "text", max_len=60_000)),
     "save_lyrics_offset": lambda p: service.save_lyrics_offset(_require_str(p, "path", max_len=1000), _require_int(p, "offset_ms")),
     "refetch_lyrics": lambda p: service.refetch_lyrics(_require_str(p, "path", max_len=1000)),
+    "delete_track": lambda p: service.delete_track(_require_str(p, "path", max_len=1000), is_album_busy=QUEUE.has_active_album),
+    "delete_album": lambda p: service.delete_album(_require_int(p, "collection_id"), is_album_busy=QUEUE.has_active_album),
     "check_update": lambda p: service.check_update(_require_str(p, "current_version", max_len=40)),
 }
 

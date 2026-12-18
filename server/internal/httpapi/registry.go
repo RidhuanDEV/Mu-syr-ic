@@ -94,6 +94,8 @@ var Definitions = []Endpoint{
 	{"music.lyrics.save", "PUT", "/api/music/lyrics", "music", "Save a song's lyrics", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
 	{"music.lyrics.offset", "PUT", "/api/music/lyrics/offset", "music", "Save a lyrics sync offset", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
 	{"music.lyrics.refetch", "POST", "/api/music/lyrics/refetch", "music", "Look up a song's lyrics again", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
+	{"music.track.delete", "DELETE", "/api/music/track", "music", "Permanently delete a song", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
+	{"music.album.delete", "DELETE", "/api/music/albums/{collection_id}", "music", "Permanently delete an album", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
 }
 
 func Resolve(c config.Config) (map[EndpointID]Endpoint, error) {

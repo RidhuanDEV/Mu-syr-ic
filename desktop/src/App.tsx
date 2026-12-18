@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "./components/ui/Button";
 import { Icon, type IconName } from "./components/ui/Icon";
@@ -14,7 +14,7 @@ import {
 import { PlayerBar } from "./features/player/PlayerBar";
 import { PlayerProvider, usePlayer } from "./features/player/PlayerProvider";
 import { QueueTray } from "./features/player/QueueTray";
-import { progressKey, SearchView } from "./features/search/SearchView";
+import { progressKey, SearchView, type DeletedLibrarySignal } from "./features/search/SearchView";
 import type { TrackProgress } from "./features/search/TrackRow";
 import { SettingsView } from "./features/settings/SettingsView";
 import { I18nProvider, useI18n, type MessageKey, type Translate } from "./lib/i18n";
@@ -96,6 +96,7 @@ function Shell() {
   const [lastSummary, setLastSummary] = useState<DownloadSummary | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [libraryRefresh, setLibraryRefresh] = useState(0);
+  const [deletedSignal, setDeletedSignal] = useState<DeletedLibrarySignal>({ version: 0 });
   const [miniMode, setMiniMode] = useState(false);
   const [trayExpanded, setTrayExpandedState] = useState(initialTrayExpanded);
   const setTrayExpanded = (expanded: boolean) => {
@@ -276,6 +277,10 @@ function Shell() {
   }, [miniMode, enterMiniMode, exitMiniMode]);
 
   const activeJobs = jobs.filter((j) => j.state === "queued" || j.state === "running").length;
+  const activeAlbumIds = useMemo(
+    () => new Set(jobs.filter((j) => j.state === "queued" || j.state === "running").map((j) => j.collection_id)),
+    [jobs],
+  );
   const ready = engine === "ready";
   const visibleTabs = offline ? TABS.filter((tab) => tab.id !== "search" && tab.id !== "downloads") : TABS;
   const statusKind: StatusKind = offline && engine !== "stopped" ? "offline" : engine;
@@ -317,12 +322,21 @@ function Shell() {
             {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
             {!offline && (
               <div className="content__view" hidden={view !== "search"}>
-                <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} backRef={searchBackRef} />
+                <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs} lastSummary={lastSummary} deletedSignal={deletedSignal} backRef={searchBackRef} />
               </div>
             )}
             {libraryVisited && (
               <div className="content__view" hidden={view !== "library"}>
-                <LibraryView refreshKey={libraryRefresh} offline={offline} onPlayed={() => setView("nowplaying")} backRef={libraryBackRef} />
+                <LibraryView
+                  refreshKey={libraryRefresh}
+                  offline={offline}
+                  activeAlbumIds={activeAlbumIds}
+                  onLibraryChanged={(info) => {
+                    setDeletedSignal((prev) => ({ version: prev.version + 1, ...info }));
+                  }}
+                  onPlayed={() => setView("nowplaying")}
+                  backRef={libraryBackRef}
+                />
               </div>
             )}
             {!offline && view === "downloads" && <DownloadsView jobs={jobs} />}

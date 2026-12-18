@@ -7,6 +7,7 @@ const FILLED = {
   stop: "M6 6h12v12H6z",
   previous: "M6 6h2v12H6zM9.5 12 18 18V6z",
   next: "M16 6h2v12h-2zM6 18l8.5-6L6 6z",
+  moreVertical: "M12 5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm0 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm0 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z",
 } as const;
 
 const STROKED = {
@@ -35,6 +36,8 @@ const STROKED = {
   library: "M5 4h3v16H5zM10.5 4h3v16h-3zM16 5.2l2.9-.8 3.1 14.8-2.9.8z",
   settings: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
   guide: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.6 9.2a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .9-1 1.6v.4M12 17h.01",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3",
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
 } as const;
 
 export type IconName = keyof typeof FILLED | keyof typeof STROKED;

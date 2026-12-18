@@ -976,5 +976,159 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertEqual(str(err.exception), service.UPDATE_CHECK_FAILED)
 
 
+class DeleteTests(TempDirsTestCase):
+    CID = 1065975633
+
+    def _seed_two_tracks(self):
+        t1 = self.audio_file("01 - Song One.m4a")
+        t2 = self.audio_file("02 - Song Two.m4a")
+        l1 = t1.with_suffix(".lrc")
+        l2 = t2.with_suffix(".lrc")
+        l1.write_text("[00:01.00]one\n", encoding="utf-8")
+        l2.write_text("[00:01.00]two\n", encoding="utf-8")
+        cover = t1.parent / "cover.jpg"
+        cover.write_bytes(b"coverbytes")
+        db.record_download(self.CID, "Pink Floyd", "The Wall", 2, "1979", t1.parent, 1, "Song One", t1)
+        db.record_download(self.CID, "Pink Floyd", "The Wall", 2, "1979", t2.parent, 2, "Song Two", t2)
+        return t1, t2, l1, l2, cover
+
+    def test_delete_single_track_removes_m4a_lrc_and_db_row_keeps_album_and_cover(self) -> None:
+        from musyric import service
+        t1, t2, l1, l2, cover = self._seed_two_tracks()
+        res = service.delete_track(str(t1))
+        self.assertFalse(t1.exists())
+        self.assertFalse(l1.exists())
+        self.assertTrue(t2.exists())
+        self.assertTrue(l2.exists())
+        self.assertTrue(cover.exists())
+        self.assertEqual(res["collection_id"], self.CID)
+        self.assertFalse(res["deleted_album"])
+        self.assertEqual(len(res["deleted_paths"]), 1)
+        self.assertGreater(res["freed_bytes"], 0)
+        self.assertEqual(db.get_downloaded_track_keys(self.CID), {(1, 2)})
+
+    def test_delete_last_track_cleans_cover_and_empty_album_and_artist_dirs(self) -> None:
+        from musyric import service
+        t1 = self.audio_file("01 - Only.m4a")
+        l1 = t1.with_suffix(".lrc")
+        l1.write_text("[00:01.00]only\n", encoding="utf-8")
+        cover = t1.parent / "cover.jpg"
+        cover.write_bytes(b"cover")
+        (t1.parent / service.PARTIAL_DIR_NAME).mkdir()
+        db.record_download(self.CID, "Pink Floyd", "The Wall", 1, "1979", t1.parent, 1, "Only", t1)
+
+        res = service.delete_track(str(t1))
+        self.assertTrue(res["deleted_album"])
+        self.assertFalse(t1.parent.exists())
+        self.assertFalse(t1.parent.parent.exists())
+        self.assertEqual(db.get_all_history(sync=False), [])
+
+    def test_delete_album_removes_all_tracks_and_prunes_empty_dirs(self) -> None:
+        from musyric import service
+        t1, t2, l1, l2, cover = self._seed_two_tracks()
+        res = service.delete_album(self.CID)
+        self.assertTrue(res["deleted_album"])
+        self.assertEqual(len(res["deleted_paths"]), 2)
+        self.assertFalse(t1.exists())
+        self.assertFalse(t2.exists())
+        self.assertFalse(l1.exists())
+        self.assertFalse(l2.exists())
+        self.assertFalse(cover.exists())
+        self.assertFalse(t1.parent.exists())
+        self.assertFalse(t1.parent.parent.exists())
+        self.assertEqual(db.get_all_tracks(), [])
+
+    def test_delete_preserves_non_music_files_and_does_not_remove_folder(self) -> None:
+        from musyric import service
+        t1, t2, _, _, cover = self._seed_two_tracks()
+        notes = t1.parent / "notes.txt"
+        notes.write_text("liner notes", encoding="utf-8")
+        res = service.delete_album(self.CID)
+        self.assertTrue(res["deleted_album"])
+        self.assertFalse(t1.exists())
+        self.assertFalse(t2.exists())
+        self.assertTrue(notes.is_file())
+        self.assertTrue(cover.is_file())
+        self.assertTrue(t1.parent.is_dir())
+
+    def test_delete_refuses_path_traversal_outside_music_dir_and_symlinks(self) -> None:
+        from musyric import service
+        outside = Path(self._tmp.name) / "outside.m4a"
+        outside.write_bytes(b"secret")
+        non_m4a = self.music_dir / "Pink Floyd" / "The Wall" / "cover.jpg"
+        non_m4a.parent.mkdir(parents=True, exist_ok=True)
+        non_m4a.write_bytes(b"img")
+
+        for bad in (
+            str(outside),
+            str(self.music_dir / ".." / "outside.m4a"),
+            str(non_m4a),
+            "",
+        ):
+            with self.assertRaises(ValueError):
+                service.delete_track(bad)
+        self.assertTrue(outside.exists())
+        self.assertTrue(non_m4a.exists())
+
+        t1 = self.audio_file("01 - Real.m4a")
+        db.record_download(self.CID, "Pink Floyd", "The Wall", 1, "1979", t1.parent, 1, "Real", t1)
+        link = t1.parent / "02 - Link.m4a"
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            with mock.patch.object(Path, "is_symlink", return_value=True):
+                with self.assertRaises(ValueError):
+                    service.delete_track(str(t1))
+            self.assertTrue(t1.exists())
+        else:
+            with self.assertRaises(ValueError):
+                service.delete_track(str(link))
+            self.assertTrue(outside.exists())
+
+    def test_delete_locked_file_returns_error_and_keeps_db_and_lrc_intact(self) -> None:
+        from musyric import service
+        t1, t2, l1, _, _ = self._seed_two_tracks()
+        real_remove = service.os.remove
+
+        def fail_on_t1(path, *args, **kwargs):
+            if Path(path).resolve() == t1.resolve():
+                raise PermissionError("locked by player")
+            return real_remove(path, *args, **kwargs)
+
+        with mock.patch.object(service.os, "remove", side_effect=fail_on_t1):
+            with self.assertRaises(RuntimeError) as err:
+                service.delete_track(str(t1))
+        self.assertEqual(str(err.exception), service.DELETE_FILE_IN_USE)
+        self.assertTrue(t1.exists())
+        self.assertTrue(l1.exists())
+        self.assertEqual(db.get_downloaded_track_keys(self.CID), {(1, 1), (1, 2)})
+
+    def test_delete_refused_while_album_download_is_active(self) -> None:
+        from musyric import service, sidecar
+        t1, _, _, _, _ = self._seed_two_tracks()
+        with self.assertRaises(RuntimeError) as err:
+            service.delete_track(str(t1), is_album_busy=lambda cid: cid == self.CID)
+        self.assertEqual(str(err.exception), service.DELETE_ALBUM_BUSY)
+        with self.assertRaises(RuntimeError) as err2:
+            service.delete_album(self.CID, is_album_busy=lambda cid: cid == self.CID)
+        self.assertEqual(str(err2.exception), service.DELETE_ALBUM_BUSY)
+        self.assertTrue(t1.exists())
+
+        q = sidecar.DownloadQueue()
+        album = itunes_client.AlbumInfo(self.CID, "Pink Floyd", "The Wall", "", 2, "1979")
+        q._jobs.append(sidecar.Job(1, album, [(1, 1)], {}, state="running"))
+        self.assertTrue(q.has_active_album(self.CID))
+        self.assertFalse(q.has_active_album(self.CID + 1))
+
+    def test_deleted_track_does_not_reappear_after_sync_from_disk_and_can_redownload(self) -> None:
+        from musyric import service
+        t1, _, _, _, _ = self._seed_two_tracks()
+        service.delete_track(str(t1))
+        snap = service.library_snapshot(sync=True)
+        paths = [Path(s["path"]).resolve() for s in snap["songs"]]
+        self.assertNotIn(t1.resolve(), paths)
+        self.assertEqual(db.get_downloaded_track_keys(self.CID), {(1, 2)})
+
+
 if __name__ == "__main__":
     unittest.main()
