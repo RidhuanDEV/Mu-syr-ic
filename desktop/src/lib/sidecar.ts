@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   isDownloadSummary, isObject, isQueueJob, isSettings, isTrackEvent, listOf,
-  type DownloadSummary, type QueueJob, type Settings, type TrackEvent,
+  type DownloadSummary, type QueueJob, type Settings, type SyncProgressEvent, type TrackEvent,
 } from "./types";
 
 // Talks to the Python sidecar through the Rust shell: requests go out with `sidecar_send`,
@@ -16,6 +16,7 @@ export type SidecarListeners = {
   onQueue: (jobs: QueueJob[]) => void;
   onSettings: (settings: Settings) => void;
   onStopped: () => void;
+  onSyncProgress?: (event: SyncProgressEvent | null) => void;
 };
 
 const REQUEST_TIMEOUT_MS = 60_000;

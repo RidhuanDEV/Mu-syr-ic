@@ -4,7 +4,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, Any, List, Tuple, Callable
 
 import yt_dlp
 from thefuzz import fuzz
@@ -279,7 +279,11 @@ def search_track(artist: str, track: str, expected_duration_s: Optional[int] = N
         raise SearchError(str(errors[-1]))
     return None
 
-def _download_opts(output_path: Path, trim_offtopic: bool) -> Dict[str, Any]:
+def _download_opts(
+    output_path: Path,
+    trim_offtopic: bool,
+    progress_hooks: Optional[List[Callable[[Dict[str, Any]], None]]] = None,
+) -> Dict[str, Any]:
     postprocessors: List[Dict[str, Any]] = []
     if trim_offtopic:
         # SponsorBlock marks a video's non-music parts (intro talk, skits); ModifyChapters cuts them.
@@ -291,21 +295,83 @@ def _download_opts(output_path: Path, trim_offtopic: bool) -> Dict[str, Any]:
     })
     if trim_offtopic:
         postprocessors.append({'key': 'ModifyChapters', 'remove_sponsor_segments': ['music_offtopic']})
-    return {
+    opts: Dict[str, Any] = {
         **_build_base_ydl_opts(),
         'format': 'bestaudio[ext=m4a]/bestaudio/best',
         'outtmpl': str(output_path.with_suffix('')),
         'postprocessors': postprocessors,
     }
+    if progress_hooks:
+        opts['progress_hooks'] = progress_hooks
+    return opts
 
 
-def download_audio(url: str, output_path: Path, trim_offtopic: bool = False) -> bool:
+def _build_progress_hook(
+    on_progress: Callable[[Dict[str, Any]], None],
+    min_interval_s: float = 0.2,
+) -> Callable[[Dict[str, Any]], None]:
+    """Wraps yt-dlp progress dicts into throttled, normalized TransferProgress payloads."""
+    last_emit = 0.0
+    last_percent = -1.0
+
+    def hook(data: Dict[str, Any]) -> None:
+        nonlocal last_emit, last_percent
+        status = data.get('status')
+        if status not in ('downloading', 'finished'):
+            return
+        now = time.monotonic()
+        downloaded_raw = data.get('downloaded_bytes')
+        downloaded = int(downloaded_raw) if isinstance(downloaded_raw, (int, float)) and downloaded_raw >= 0 else 0
+        total_raw = data.get('total_bytes') or data.get('total_bytes_estimate')
+        total = int(total_raw) if isinstance(total_raw, (int, float)) and total_raw > 0 else None
+        speed_raw = data.get('speed')
+        speed = float(speed_raw) if isinstance(speed_raw, (int, float)) and speed_raw >= 0 else None
+        eta_raw = data.get('eta')
+        eta = float(eta_raw) if isinstance(eta_raw, (int, float)) and eta_raw >= 0 else None
+
+        if status == 'finished':
+            total = total or downloaded or None
+            percent: Optional[float] = 100.0
+            eta = 0.0
+        elif total and total > 0:
+            percent = round(min(max((downloaded / total) * 100.0, 0.0), 100.0), 1)
+        else:
+            percent = None
+
+        percent_jumped = percent is not None and abs(percent - last_percent) >= 1.0
+        if status != 'finished' and (now - last_emit) < min_interval_s and not percent_jumped:
+            return
+        last_emit = now
+        if percent is not None:
+            last_percent = percent
+
+        try:
+            on_progress({
+                'percent': percent,
+                'downloaded_bytes': downloaded,
+                'total_bytes': total,
+                'speed_bps': round(speed, 1) if speed is not None else None,
+                'eta_seconds': round(eta, 1) if eta is not None else None,
+            })
+        except Exception:
+            pass  # never abort a real download over a UI progress listener
+
+    return hook
+
+
+def download_audio(
+    url: str,
+    output_path: Path,
+    trim_offtopic: bool = False,
+    on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
+) -> bool:
     """Download and convert to m4a. trim_offtopic cuts SponsorBlock "non-music" sections, for
     matches that are longer than the album version (a music video with an intro). If SponsorBlock
     cannot be reached, the download goes ahead untrimmed."""
     max_attempts = 3
+    hooks = [_build_progress_hook(on_progress)] if on_progress is not None else None
     for attempt in range(max_attempts):
-        ydl_opts = _download_opts(output_path, trim_offtopic)
+        ydl_opts = _download_opts(output_path, trim_offtopic, progress_hooks=hooks)
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             try:
                 ydl.download([url])

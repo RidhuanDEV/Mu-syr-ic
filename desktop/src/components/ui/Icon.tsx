@@ -35,6 +35,8 @@ const STROKED = {
   library: "M5 4h3v16H5zM10.5 4h3v16h-3zM16 5.2l2.9-.8 3.1 14.8-2.9.8z",
   settings: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
   guide: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.6 9.2a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .9-1 1.6v.4M12 17h.01",
+  trash: "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14M10 11v6M14 11v6",
+  refresh: "M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5",
 } as const;
 
 export type IconName = keyof typeof FILLED | keyof typeof STROKED;

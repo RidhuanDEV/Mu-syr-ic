@@ -156,6 +156,15 @@ type Service struct {
 	Queries musyricdb.Querier
 	Engine  Engine
 	Shared  *SharedEngine // optional: one warm engine process for every user's quick requests
+	Live    *LiveProgressStore
+}
+
+// LiveProgress returns the latest in-memory track progress event for an active download job, if any.
+func (s *Service) LiveProgress(jobID string) json.RawMessage {
+	if s == nil || s.Live == nil {
+		return nil
+	}
+	return s.Live.Get(jobID)
 }
 
 // quick runs a short request in the shared engine, or one-shot when it is off or could not answer.
@@ -237,6 +246,31 @@ func (s *Service) Lyrics(ctx context.Context, userID, method, trackPath string, 
 		params[k] = v
 	}
 	out, err := s.quick(ctx, userID, method, params)
+	if err != nil {
+		return nil, engineFault(err)
+	}
+	return out, nil
+}
+
+// DeleteTrack deletes one track (.m4a + companion .lrc) from the user's folder and database.
+func (s *Service) DeleteTrack(ctx context.Context, userID, trackPath string) (json.RawMessage, error) {
+	clean, err := CleanTrackPath(trackPath, ".m4a")
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.quick(ctx, userID, "delete_track", map[string]any{"path": clean})
+	if err != nil {
+		return nil, engineFault(err)
+	}
+	return out, nil
+}
+
+// DeleteAlbum deletes every track of collectionID from the user's folder and database.
+func (s *Service) DeleteAlbum(ctx context.Context, userID string, collectionID int64) (json.RawMessage, error) {
+	if collectionID == 0 {
+		return nil, invalid("collection_id must be non-zero")
+	}
+	out, err := s.quick(ctx, userID, "delete_album", map[string]any{"collection_id": collectionID})
 	if err != nil {
 		return nil, engineFault(err)
 	}

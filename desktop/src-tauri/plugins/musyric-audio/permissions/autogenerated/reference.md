@@ -16,6 +16,10 @@ Allows Mu(syr)ic native Android playback, notification permission, back navigati
 - `allow-get-state`
 - `allow-haptic`
 - `allow-minimize-app`
+- `allow-get-app-version-code`
+- `allow-can-install-packages`
+- `allow-open-install-permission-settings`
+- `allow-install-apk`
 - `allow-check-permissions`
 - `allow-request-permissions`
 - `allow-register-listener`
@@ -29,6 +33,32 @@ Allows Mu(syr)ic native Android playback, notification permission, back navigati
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`musyric-audio:allow-can-install-packages`
+
+</td>
+<td>
+
+Enables the can_install_packages command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`musyric-audio:deny-can-install-packages`
+
+</td>
+<td>
+
+Denies the can_install_packages command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>
@@ -52,6 +82,32 @@ Enables the check_permissions command without any pre-configured scope.
 <td>
 
 Denies the check_permissions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`musyric-audio:allow-get-app-version-code`
+
+</td>
+<td>
+
+Enables the get_app_version_code command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`musyric-audio:deny-get-app-version-code`
+
+</td>
+<td>
+
+Denies the get_app_version_code command without any pre-configured scope.
 
 </td>
 </tr>
@@ -111,6 +167,32 @@ Denies the haptic command without any pre-configured scope.
 <tr>
 <td>
 
+`musyric-audio:allow-install-apk`
+
+</td>
+<td>
+
+Enables the install_apk command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`musyric-audio:deny-install-apk`
+
+</td>
+<td>
+
+Denies the install_apk command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `musyric-audio:allow-minimize-app`
 
 </td>
@@ -156,6 +238,32 @@ Enables the next command without any pre-configured scope.
 <td>
 
 Denies the next command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`musyric-audio:allow-open-install-permission-settings`
+
+</td>
+<td>
+
+Enables the open_install_permission_settings command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`musyric-audio:deny-open-install-permission-settings`
+
+</td>
+<td>
+
+Denies the open_install_permission_settings command without any pre-configured scope.
 
 </td>
 </tr>

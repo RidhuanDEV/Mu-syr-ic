@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the can_install_packages command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-can-install-packages",
+          "markdownDescription": "Enables the can_install_packages command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the can_install_packages command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-can-install-packages",
+          "markdownDescription": "Denies the can_install_packages command without any pre-configured scope."
+        },
+        {
           "description": "Enables the check_permissions command without any pre-configured scope.",
           "type": "string",
           "const": "allow-check-permissions",
@@ -305,6 +317,18 @@
           "type": "string",
           "const": "deny-check-permissions",
           "markdownDescription": "Denies the check_permissions command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_app_version_code command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-app-version-code",
+          "markdownDescription": "Enables the get_app_version_code command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_app_version_code command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-app-version-code",
+          "markdownDescription": "Denies the get_app_version_code command without any pre-configured scope."
         },
         {
           "description": "Enables the get_state command without any pre-configured scope.",
@@ -331,6 +355,18 @@
           "markdownDescription": "Denies the haptic command without any pre-configured scope."
         },
         {
+          "description": "Enables the install_apk command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-apk",
+          "markdownDescription": "Enables the install_apk command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install_apk command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-apk",
+          "markdownDescription": "Denies the install_apk command without any pre-configured scope."
+        },
+        {
           "description": "Enables the minimize_app command without any pre-configured scope.",
           "type": "string",
           "const": "allow-minimize-app",
@@ -353,6 +389,18 @@
           "type": "string",
           "const": "deny-next",
           "markdownDescription": "Denies the next command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_install_permission_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-install-permission-settings",
+          "markdownDescription": "Enables the open_install_permission_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_install_permission_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-install-permission-settings",
+          "markdownDescription": "Denies the open_install_permission_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the pause command without any pre-configured scope.",
@@ -487,10 +535,10 @@
           "markdownDescription": "Denies the stop command without any pre-configured scope."
         },
         {
-          "description": "Allows Mu(syr)ic native Android playback, notification permission, back navigation, and haptics.\n#### This default permission set includes:\n\n- `allow-set-queue`\n- `allow-play`\n- `allow-pause`\n- `allow-stop`\n- `allow-next`\n- `allow-previous`\n- `allow-seek`\n- `allow-set-repeat-mode`\n- `allow-set-volume`\n- `allow-get-state`\n- `allow-haptic`\n- `allow-minimize-app`\n- `allow-check-permissions`\n- `allow-request-permissions`\n- `allow-register-listener`\n- `allow-remove-listener`",
+          "description": "Allows Mu(syr)ic native Android playback, notification permission, back navigation, and haptics.\n#### This default permission set includes:\n\n- `allow-set-queue`\n- `allow-play`\n- `allow-pause`\n- `allow-stop`\n- `allow-next`\n- `allow-previous`\n- `allow-seek`\n- `allow-set-repeat-mode`\n- `allow-set-volume`\n- `allow-get-state`\n- `allow-haptic`\n- `allow-minimize-app`\n- `allow-get-app-version-code`\n- `allow-can-install-packages`\n- `allow-open-install-permission-settings`\n- `allow-install-apk`\n- `allow-check-permissions`\n- `allow-request-permissions`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows Mu(syr)ic native Android playback, notification permission, back navigation, and haptics.\n#### This default permission set includes:\n\n- `allow-set-queue`\n- `allow-play`\n- `allow-pause`\n- `allow-stop`\n- `allow-next`\n- `allow-previous`\n- `allow-seek`\n- `allow-set-repeat-mode`\n- `allow-set-volume`\n- `allow-get-state`\n- `allow-haptic`\n- `allow-minimize-app`\n- `allow-check-permissions`\n- `allow-request-permissions`\n- `allow-register-listener`\n- `allow-remove-listener`"
+          "markdownDescription": "Allows Mu(syr)ic native Android playback, notification permission, back navigation, and haptics.\n#### This default permission set includes:\n\n- `allow-set-queue`\n- `allow-play`\n- `allow-pause`\n- `allow-stop`\n- `allow-next`\n- `allow-previous`\n- `allow-seek`\n- `allow-set-repeat-mode`\n- `allow-set-volume`\n- `allow-get-state`\n- `allow-haptic`\n- `allow-minimize-app`\n- `allow-get-app-version-code`\n- `allow-can-install-packages`\n- `allow-open-install-permission-settings`\n- `allow-install-apk`\n- `allow-check-permissions`\n- `allow-request-permissions`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

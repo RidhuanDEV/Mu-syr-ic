@@ -50,6 +50,9 @@ type TrackPathInput struct {
 		Path string `json:"path" minLength:"1" maxLength:"1000"`
 	}
 }
+type AlbumCollectionInput struct {
+	CollectionID int64 `path:"collection_id" doc:"Album collection ID"`
+}
 
 // DownloadJob is the client view of a job: no request internals, lease or generation.
 type DownloadJob struct {
@@ -62,15 +65,19 @@ type DownloadJob struct {
 	Attempts        int32           `json:"attempts"`
 	Total           int             `json:"total" doc:"Number of tracks in the job"`
 	Progress        json.RawMessage `json:"progress"`
+	ActiveProgress  json.RawMessage `json:"active_progress,omitempty" doc:"Latest live byte/stage progress for a running job"`
 	Summary         json.RawMessage `json:"summary,omitempty"`
 	Error           *string         `json:"error,omitempty"`
 	CreatedAt       *time.Time      `json:"created_at,omitempty"`
 	FinishedAt      *time.Time      `json:"finished_at,omitempty"`
 }
 
-func publicJob(j musyricdb.DownloadJob) DownloadJob {
+func publicJob(j musyricdb.DownloadJob, live json.RawMessage) DownloadJob {
 	out := DownloadJob{ID: j.ID, CollectionID: j.CollectionID, Artist: j.Artist, Album: j.Album, Status: j.Status,
 		CancelRequested: j.CancelRequested, Attempts: j.Attempts, Progress: j.Progress}
+	if len(live) > 0 && j.Status == "PROCESSING" {
+		out.ActiveProgress = live
+	}
 	var request music.DownloadRequest
 	if json.Unmarshal(j.Request, &request) == nil {
 		out.Total = len(request.Keys)
@@ -116,19 +123,19 @@ func (s *Server) mountMusic() {
 	})
 	register[DownloadInput, DownloadJob](s, "music.download.create", func(ctx context.Context, in *DownloadInput, actor *Actor) (Success[DownloadJob], error) {
 		job, err := s.Music.Enqueue(ctx, actor.ID, in.Body)
-		return ok(publicJob(job)), err
+		return ok(publicJob(job, s.Music.LiveProgress(job.ID))), err
 	})
 	register[Empty, []DownloadJob](s, "music.download.list", func(ctx context.Context, _ *Empty, actor *Actor) (Success[[]DownloadJob], error) {
 		jobs, err := s.Music.Jobs(ctx, actor.ID)
 		out := make([]DownloadJob, 0, len(jobs))
 		for _, j := range jobs {
-			out = append(out, publicJob(j))
+			out = append(out, publicJob(j, s.Music.LiveProgress(j.ID)))
 		}
 		return ok(out), err
 	})
 	register[IDInput, DownloadJob](s, "music.download.get", func(ctx context.Context, in *IDInput, actor *Actor) (Success[DownloadJob], error) {
 		job, err := s.Music.Job(ctx, actor.ID, in.ID)
-		return ok(publicJob(job)), err
+		return ok(publicJob(job, s.Music.LiveProgress(job.ID))), err
 	})
 	register[IDInput, struct{}](s, "music.download.cancel", func(ctx context.Context, in *IDInput, actor *Actor) (Success[struct{}], error) {
 		return Success[struct{}]{}, s.Music.Cancel(ctx, actor.ID, in.ID)
@@ -151,6 +158,14 @@ func (s *Server) mountMusic() {
 	})
 	register[TrackPathInput, json.RawMessage](s, "music.lyrics.refetch", func(ctx context.Context, in *TrackPathInput, actor *Actor) (Success[json.RawMessage], error) {
 		out, err := s.Music.Lyrics(ctx, actor.ID, "refetch_lyrics", in.Body.Path, nil)
+		return ok(out), err
+	})
+	register[TrackPathQuery, json.RawMessage](s, "music.track.delete", func(ctx context.Context, in *TrackPathQuery, actor *Actor) (Success[json.RawMessage], error) {
+		out, err := s.Music.DeleteTrack(ctx, actor.ID, in.Path)
+		return ok(out), err
+	})
+	register[AlbumCollectionInput, json.RawMessage](s, "music.album.delete", func(ctx context.Context, in *AlbumCollectionInput, actor *Actor) (Success[json.RawMessage], error) {
+		out, err := s.Music.DeleteAlbum(ctx, actor.ID, in.CollectionID)
 		return ok(out), err
 	})
 	s.mountMusicFile()

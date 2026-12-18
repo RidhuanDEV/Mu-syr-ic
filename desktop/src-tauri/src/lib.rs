@@ -23,6 +23,8 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(window::WindowModeState::default());
 
     #[cfg(all(desktop, not(feature = "server-mode")))]
@@ -65,6 +67,10 @@ pub fn run() {
         remote::remote_read_lyrics,
         remote::remote_local_files,
         remote::remote_scan_local,
+        remote::remote_delete_local,
+        remote::remote_check_update,
+        remote::remote_download_apk,
+        remote::remote_cleanup_updates,
         itunes::itunes_fetch,
         window::mini_enter,
         window::mini_resize,

@@ -37,6 +37,8 @@ type PlayerApi = {
   moveUpcoming: (from: number, to: number) => void;
   clearUpcoming: () => void;
   clear: () => void;
+  /** Stops/detaches audio handles if any of `paths` is loaded and removes them from the queue before disk deletion. */
+  releasePaths: (paths: readonly string[]) => Promise<void>;
 };
 
 type PlayerTime = { time: number; duration: number };
@@ -101,10 +103,10 @@ function readSavedPlayer(): SavedPlayer {
     let pos = -1;
     if (Array.isArray(data.queue) && data.queue.length > 0 && data.queue.length <= MAX_SAVED_QUEUE && data.queue.every(isPlayItem)) {
       queue = data.queue;
-      const validOrder = Array.isArray(data.order) &&
-        data.order.length === queue.length &&
-        data.order.every((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < queue.length);
-      order = validOrder ? data.order as number[] : queue.map((_, i) => i);
+      const parsedOrder = Array.isArray(data.order) && data.order.length === queue.length
+        ? data.order.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < queue.length)
+        : [];
+      order = parsedOrder.length === queue.length ? parsedOrder : queue.map((_, i) => i);
       if (typeof data.pos === "number" && Number.isInteger(data.pos) && data.pos >= 0 && data.pos < order.length) {
         pos = data.pos;
       }
@@ -570,6 +572,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       moveUpcoming: (from, to) => dispatch({ type: "moveUpcoming", from, to }),
       clearUpcoming: () => dispatch({ type: "clearUpcoming" }),
       clear: () => dispatch({ type: "clear" }),
+      releasePaths: async (paths) => {
+        if (paths.length === 0) return;
+        const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+        const targetSet = new Set(paths.map(norm));
+        const activeMatches = current !== null && targetSet.has(norm(current.path));
+        if (activeMatches) {
+          if (IS_ANDROID) {
+            await nativeAudio.stop().catch(() => undefined);
+          } else {
+            audio.pause();
+            audio.removeAttribute("src");
+            audio.load();
+          }
+          setPlaying(false);
+        }
+        dispatch({ type: "removePaths", paths });
+        if (activeMatches) {
+          // Give the OS/WebView a brief tick to release open file handles before unlinking (Windows WinError 32 guard).
+          await new Promise((resolve) => window.setTimeout(resolve, 60));
+        }
+      },
     };
   }, [state, current, playing, assetsReady, markAssetsReady, volume, muted, error, audio, getTime]);
 

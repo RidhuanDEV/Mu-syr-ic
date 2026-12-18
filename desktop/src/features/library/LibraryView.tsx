@@ -2,19 +2,29 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button } from "../../components/ui/Button";
+import { ConfirmDialog, type DialogAction } from "../../components/ui/ConfirmDialog";
 import { Icon } from "../../components/ui/Icon";
 import { IconButton } from "../../components/ui/IconButton";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { TextField } from "../../components/ui/TextField";
 import { useToast } from "../../components/ui/Toast";
+import { formatBytes } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { errorText, type Load } from "../../lib/load";
 import { formatTime } from "../../lib/lrc";
-import { request } from "../../lib/engine";
-import { isLibrarySnapshot, isLibraryTrack, listOf, type HistoryEntry, type LibrarySong, type LibraryTrack } from "../../lib/types";
+import { request, SERVER_MODE } from "../../lib/engine";
+import {
+  isDeleteAlbumResult, isDeleteTrackResult, isLibrarySnapshot, isLibraryTrack, listOf,
+  type HistoryEntry, type LibrarySong, type LibraryTrack,
+} from "../../lib/types";
 import { usePlayer } from "../player/PlayerProvider";
 import type { PlayItem } from "../player/queue";
 import { useQueueActions } from "../player/useQueueActions";
+
+type DeleteScope = "everywhere" | "device";
+type DeleteTarget =
+  | { kind: "track"; path: string; title: string; collectionId: number }
+  | { kind: "album"; album: HistoryEntry; trackPaths: string[]; trackCount: number };
 
 let uidCounter = 0;
 const toItems = (album: HistoryEntry, tracks: LibraryTrack[]): PlayItem[] =>
@@ -36,7 +46,18 @@ function groupByAlbum(songs: LibrarySong[]): { first: number; songs: LibrarySong
 /** Case- and accent-insensitive, so "beyonce" finds "Beyoncé". */
 const fold = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
-function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEntry; refreshKey: number; onBack: () => void; onPlayed: () => void }) {
+function AlbumTracks({
+  album, refreshKey, activeDownload, deletingPaths, onBack, onPlayed, onDeleteTrack, onDeleteAlbum,
+}: {
+  album: HistoryEntry;
+  refreshKey: number;
+  activeDownload: boolean;
+  deletingPaths: ReadonlySet<string>;
+  onBack: () => void;
+  onPlayed: () => void;
+  onDeleteTrack: (track: LibraryTrack) => void;
+  onDeleteAlbum: (tracks: LibraryTrack[]) => void;
+}) {
   const { t, engine } = useI18n();
   const player = usePlayer();
   const notify = useToast();
@@ -90,6 +111,10 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
           {album.folder_path && (
             <Button variant="ghost" onClick={() => album.folder_path && showFolder(album.folder_path)}>{t("lib.showFolder")}</Button>
           )}
+          <Button variant="ghost" disabled={list.length === 0 || activeDownload} onClick={() => onDeleteAlbum(list)}
+            title={activeDownload ? t("lib.deleteBusy") : undefined}>
+            <Icon name="trash" size={18} /> {t("lib.deleteAlbum")}
+          </Button>
         </div>
       </div>
       {tracks.state === "loading" && <p className="muted pad">{t("lib.loadingSongs")}</p>}
@@ -99,9 +124,10 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
         <ol className="lib-tracks">
           {list.map((x, i) => {
             const playingThis = player.current?.path === x.path;
+            const deletingThis = deletingPaths.has(x.path);
             const number = multiDisc ? `${x.disc}-${String(x.track).padStart(2, "0")}` : String(x.track).padStart(2, "0");
             return (
-              <li key={x.path} className="lib-track" data-playing={playingThis || undefined}>
+              <li key={x.path} className="lib-track" data-playing={playingThis || undefined} data-deleting={deletingThis || undefined}>
                 <Button variant="row" aria-current={playingThis || undefined} aria-label={t("lib.playTrack", { title: x.title })}
                   onClick={() => play(i)}>
                   <span className="track__no num">
@@ -115,6 +141,8 @@ function AlbumTracks({ album, refreshKey, onBack, onPlayed }: { album: HistoryEn
                 <span className="lib-track__actions">
                   <IconButton icon="playNext" label={t("lib.playNextTrack", { title: x.title })} onClick={() => playNext(toItems(album, [x]))} />
                   <IconButton icon="plus" label={t("lib.addTrack", { title: x.title })} onClick={() => addToQueue(toItems(album, [x]))} />
+                  <IconButton icon="trash" label={t("lib.deleteTrack", { title: x.title })} disabled={activeDownload || deletingThis}
+                    onClick={() => onDeleteTrack(x)} />
                 </span>
               </li>
             );
@@ -134,14 +162,19 @@ const initialMode = (): "albums" | "songs" => {
   }
 };
 
-export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: {
+export function LibraryView({
+  refreshKey, onPlayed, onLibraryChanged, activeCollectionIds, backRef, offline = false,
+}: {
   refreshKey: number;
   onPlayed: () => void;
+  onLibraryChanged?: () => void;
+  activeCollectionIds?: ReadonlySet<number>;
   backRef?: { current: (() => boolean) | null };
   offline?: boolean;
 }) {
   const { t, engine } = useI18n();
   const player = usePlayer();
+  const notify = useToast();
   const { addToQueue, playNext } = useQueueActions();
   const [mode, setModeState] = useState<"albums" | "songs">(initialMode);
   const setMode = (next: "albums" | "songs") => {
@@ -156,9 +189,16 @@ export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: 
   const [songs, setSongs] = useState<Load<LibrarySong[]>>({ state: "loading" });
   const [open, setOpen] = useState<HistoryEntry | null>(null);
   const [query, setQuery] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<DeleteTarget | null>(null);
+  const [deletingScope, setDeletingScope] = useState<DeleteScope | null>(null);
+  const [deletingPaths, setDeletingPaths] = useState<ReadonlySet<string>>(new Set());
 
   if (backRef) {
     backRef.current = () => {
+      if (confirmDelete) {
+        if (!deletingScope) setConfirmDelete(null);
+        return true;
+      }
       if (!open) return false;
       setOpen(null);
       return true;
@@ -179,6 +219,107 @@ export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: 
   }, []);
 
   useEffect(() => { void load(); }, [load, refreshKey]);
+
+  const executeDelete = useCallback(async (target: DeleteTarget, scope: DeleteScope) => {
+    const paths = target.kind === "track" ? [target.path] : target.trackPaths;
+    setDeletingScope(scope);
+    setDeletingPaths(new Set(paths));
+    try {
+      await player.releasePaths(paths);
+      if (target.kind === "track") {
+        const res = await request(
+          "delete_track",
+          { path: target.path, collection_id: target.collectionId, scope },
+          isDeleteTrackResult,
+        );
+        const freed = formatBytes(res.freed_bytes);
+        notify({
+          message: scope === "device" && SERVER_MODE
+            ? t("lib.deletedTrackDevice", { title: target.title, size: freed })
+            : t("lib.deletedTrack", { title: target.title, size: freed }),
+          tone: "success",
+          key: "delete",
+        });
+        if (res.album_removed && open?.collection_id === target.collectionId) {
+          setOpen(null);
+        }
+      } else {
+        const res = await request(
+          "delete_album",
+          { collection_id: target.album.collection_id, scope },
+          isDeleteAlbumResult,
+        );
+        const freed = formatBytes(res.freed_bytes);
+        notify({
+          message: scope === "device" && SERVER_MODE
+            ? t("lib.deletedAlbumDevice", { album: target.album.album, n: res.deleted_tracks, size: freed })
+            : t("lib.deletedAlbum", { album: target.album.album, n: res.deleted_tracks, size: freed }),
+          tone: "success",
+          key: "delete",
+        });
+        if (res.album_removed && open?.collection_id === target.album.collection_id) {
+          setOpen(null);
+        }
+      }
+      setConfirmDelete(null);
+      await load();
+      onLibraryChanged?.();
+    } catch (err) {
+      notify({ message: engine(errorText(err)), tone: "error", key: "delete" });
+    } finally {
+      setDeletingScope(null);
+      setDeletingPaths(new Set());
+    }
+  }, [player, notify, t, engine, open, load, onLibraryChanged]);
+
+  const deleteDialogActions: DialogAction[] = useMemo(() => {
+    if (!confirmDelete) return [];
+    const showDualScope = SERVER_MODE && !offline;
+    if (showDualScope) {
+      return [
+        {
+          label: t("lib.deleteDeviceOnly"),
+          variant: "secondary",
+          busy: deletingScope === "device",
+          onClick: () => void executeDelete(confirmDelete, "device"),
+        },
+        {
+          label: t("lib.deleteEverywhere"),
+          variant: "danger",
+          busy: deletingScope === "everywhere",
+          onClick: () => void executeDelete(confirmDelete, "everywhere"),
+        },
+      ];
+    }
+    const scope: DeleteScope = SERVER_MODE ? "device" : "everywhere";
+    return [
+      {
+        label: confirmDelete.kind === "album" ? t("lib.deleteAlbumConfirm") : t("lib.deleteConfirm"),
+        variant: "danger",
+        busy: deletingScope !== null,
+        onClick: () => void executeDelete(confirmDelete, scope),
+      },
+    ];
+  }, [confirmDelete, offline, deletingScope, executeDelete, t]);
+
+  const deleteDialog = (
+    <ConfirmDialog
+      open={confirmDelete !== null}
+      title={confirmDelete?.kind === "album" ? t("lib.deleteAlbumTitle") : t("lib.deleteTrackTitle")}
+      description={confirmDelete === null
+        ? ""
+        : confirmDelete.kind === "album"
+          ? t("lib.deleteAlbumDesc", { album: confirmDelete.album.album, n: confirmDelete.trackCount })
+          : t("lib.deleteTrackDesc", { title: confirmDelete.title })}
+      detail={SERVER_MODE
+        ? (offline ? t("lib.deleteOfflineHint") : t("lib.deleteScopeHint"))
+        : t("lib.deleteDiskHint")}
+      cancelLabel={t("track.cancel")}
+      actions={deleteDialogActions}
+      busy={deletingScope !== null}
+      onClose={() => setConfirmDelete(null)}
+    />
+  );
 
   const all = history.state === "ok" ? history.data : [];
   const allSongs = songs.state === "ok" ? songs.data : [];
@@ -211,7 +352,31 @@ export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: 
   };
 
   if (open) {
-    return <main className="library"><AlbumTracks album={open} refreshKey={refreshKey} onBack={() => setOpen(null)} onPlayed={onPlayed} /></main>;
+    return (
+      <main className="library">
+        <AlbumTracks
+          album={open}
+          refreshKey={refreshKey}
+          activeDownload={activeCollectionIds?.has(open.collection_id) ?? false}
+          deletingPaths={deletingPaths}
+          onBack={() => setOpen(null)}
+          onPlayed={onPlayed}
+          onDeleteTrack={(track) => setConfirmDelete({
+            kind: "track",
+            path: track.path,
+            title: track.title,
+            collectionId: open.collection_id,
+          })}
+          onDeleteAlbum={(tracks) => setConfirmDelete({
+            kind: "album",
+            album: open,
+            trackPaths: tracks.map((x) => x.path),
+            trackCount: tracks.length,
+          })}
+        />
+        {deleteDialog}
+      </main>
+    );
   }
 
   const hasContent = all.length > 0 || allSongs.length > 0;
@@ -325,8 +490,10 @@ export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: 
                     {g.songs.map((s, k) => {
                       const i = g.first + k;
                       const playingThis = player.current?.path === s.path;
+                      const deletingThis = deletingPaths.has(s.path);
+                      const busyAlbum = activeCollectionIds?.has(s.collection_id) ?? false;
                       return (
-                        <li key={s.path} className="lib-track lib-row" data-playing={playingThis || undefined}>
+                        <li key={s.path} className="lib-track lib-row" data-playing={playingThis || undefined} data-deleting={deletingThis || undefined}>
                           <Button variant="row" aria-current={playingThis || undefined} aria-label={t("lib.playTrack", { title: s.title })}
                             onClick={() => { player.playList(songsToItems(shownSongs), i); onPlayed(); }}>
                             <span className="track__no num">
@@ -342,6 +509,13 @@ export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: 
                           <span className="lib-track__actions">
                             <IconButton icon="playNext" label={t("lib.playNextTrack", { title: s.title })} onClick={() => playNext(songsToItems([s]))} />
                             <IconButton icon="plus" label={t("lib.addTrack", { title: s.title })} onClick={() => addToQueue(songsToItems([s]))} />
+                            <IconButton icon="trash" label={t("lib.deleteTrack", { title: s.title })} disabled={busyAlbum || deletingThis}
+                              onClick={() => setConfirmDelete({
+                                kind: "track",
+                                path: s.path,
+                                title: s.title,
+                                collectionId: s.collection_id,
+                              })} />
                           </span>
                         </li>
                       );
@@ -353,6 +527,7 @@ export function LibraryView({ refreshKey, onPlayed, backRef, offline = false }: 
           )}
         </>
       )}
+      {deleteDialog}
     </main>
   );
 }

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-get-app-version-code"
+description = "Enables the get_app_version_code command without any pre-configured scope."
+commands.allow = ["get_app_version_code"]
+
+[[permission]]
+identifier = "deny-get-app-version-code"
+description = "Denies the get_app_version_code command without any pre-configured scope."
+commands.deny = ["get_app_version_code"]

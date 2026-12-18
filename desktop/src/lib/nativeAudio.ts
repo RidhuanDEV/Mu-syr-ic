@@ -114,6 +114,35 @@ export function minimizeApp(): void {
   void invoke(`plugin:${PLUGIN}|minimize_app`).catch(() => undefined);
 }
 
+export async function getAppVersionCode(): Promise<{ versionCode: number; versionName: string } | null> {
+  if (!IS_ANDROID) return null;
+  try {
+    return await invoke<{ versionCode: number; versionName: string }>(`plugin:${PLUGIN}|get_app_version_code`);
+  } catch {
+    return null;
+  }
+}
+
+export async function canInstallPackages(): Promise<boolean> {
+  if (!IS_ANDROID) return false;
+  try {
+    const res = await invoke<{ allowed: boolean }>(`plugin:${PLUGIN}|can_install_packages`);
+    return Boolean(res?.allowed);
+  } catch {
+    return true;
+  }
+}
+
+export async function openInstallPermissionSettings(): Promise<void> {
+  if (!IS_ANDROID) return;
+  await invoke(`plugin:${PLUGIN}|open_install_permission_settings`);
+}
+
+export async function installApk(path: string): Promise<void> {
+  if (!IS_ANDROID) return;
+  await invoke(`plugin:${PLUGIN}|install_apk`, { path });
+}
+
 export async function onPlaybackState(handler: (state: NativePlaybackState) => void): Promise<PluginListener | null> {
   if (!IS_ANDROID) return null;
   return addPluginListener<NativePlaybackState>(PLUGIN, "state", handler);

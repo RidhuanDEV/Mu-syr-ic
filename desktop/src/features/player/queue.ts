@@ -37,6 +37,7 @@ export type QueueAction =
   /** Empty "up next" but keep the song that is playing. */
   | { type: "clearUpcoming" }
   | { type: "clear" }
+  | { type: "removePaths"; paths: readonly string[] }
   /** Native player moved to another index (e.g. lock-screen Next/Prev or sleep auto-advance) without reloading. */
   | { type: "syncPos"; pos: number; wantPlay?: boolean };
 
@@ -157,6 +158,35 @@ export function queueReducer(s: QueueState, a: QueueAction): QueueState {
     }
     case "clear":
       return { ...initialQueue, loop: s.loop, shuffle: s.shuffle, loadToken: s.loadToken + 1 };
+    case "removePaths": {
+      if (a.paths.length === 0 || s.queue.length === 0) return s;
+      const blocked = new Set(a.paths.map((p) => p.replace(/\\/g, "/").toLowerCase()));
+      const keepOldIndex: number[] = [];
+      const indexMap = new Map<number, number>();
+      s.queue.forEach((item, i) => {
+        if (!blocked.has(item.path.replace(/\\/g, "/").toLowerCase())) {
+          indexMap.set(i, keepOldIndex.length);
+          keepOldIndex.push(i);
+        }
+      });
+      if (keepOldIndex.length === s.queue.length) return s;
+      if (keepOldIndex.length === 0) {
+        return { ...initialQueue, loop: s.loop, shuffle: s.shuffle, loadToken: s.loadToken + 1 };
+      }
+      const queue = keepOldIndex.map((oldIdx) => s.queue[oldIdx]);
+      const order: number[] = [];
+      for (const oldIdx of s.order) {
+        const mapped = indexMap.get(oldIdx);
+        if (mapped !== undefined) order.push(mapped);
+      }
+      const curOld = currentIndex(s);
+      const curMapped = curOld >= 0 ? indexMap.get(curOld) : undefined;
+      if (curMapped !== undefined) {
+        return { ...s, queue, order, pos: order.indexOf(curMapped) };
+      }
+      const nextPos = Math.min(Math.max(s.pos, 0), order.length - 1);
+      return load({ ...s, queue, order }, nextPos, false);
+    }
     case "syncPos": {
       if (a.pos < 0 || a.pos >= s.order.length) return s;
       const wantPlay = a.wantPlay ?? s.wantPlay;

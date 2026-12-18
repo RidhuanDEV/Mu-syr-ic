@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
-import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useToast } from "../../components/ui/Toast";
+import { formatBytes, formatEta, formatSpeed } from "../../lib/format";
 import { useI18n, type Lang, type MessageKey } from "../../lib/i18n";
 import { errorText } from "../../lib/load";
 import { request, SERVER_MODE } from "../../lib/engine";
+import { IS_ANDROID } from "../../lib/nativeAudio";
 import { logout, sessionStatus, setOfflineMode, syncLibrary, type Session } from "../../lib/remote";
-import { isSettings, isUpdateInfo, type Settings, type UpdateInfo } from "../../lib/types";
+import { isSettings, type Settings } from "../../lib/types";
+import { useUpdates } from "../updates/UpdateProvider";
 
 const QUALITY_HINT: Record<string, MessageKey> = { "128": "set.q128", "192": "set.q192", "256": "set.q256" };
 const LANGUAGES: readonly { value: Lang; label: string }[] = [
@@ -24,15 +25,8 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
   const { t, engine, lang, setLang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState("0.1.0");
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
   const notify = useToast();
-
-  useEffect(() => {
-    void getVersion().then(setVersion).catch(() => undefined);
-  }, []);
+  const updates = useUpdates();
 
   async function save(change: { music_dir?: string; quality?: string }, okText: string) {
     setBusy(true);
@@ -52,23 +46,11 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
     if (typeof picked === "string") await save({ music_dir: picked }, t("set.folderSaved"));
   }
 
-  async function checkUpdate() {
-    setCheckingUpdate(true);
-    setUpdateError(null);
-    try {
-      const info = await request("check_update", { current_version: version }, isUpdateInfo);
-      setUpdateInfo(info);
-    } catch (err) {
-      setUpdateError(engine(errorText(err)));
-    } finally {
-      setCheckingUpdate(false);
-    }
-  }
-
-  function openRelease(url: string) {
-    void invoke("open_release_url", { url }).catch((err: unknown) =>
-      notify({ message: engine(errorText(err)), tone: "error", key: "update-open" }));
-  }
+  const updPct = updates.progress?.percent !== null && updates.progress?.percent !== undefined
+    ? Math.min(Math.max(updates.progress.percent, 0), 100)
+    : null;
+  const updSpeed = formatSpeed(updates.progress?.speed_bps);
+  const updEta = formatEta(updates.progress?.eta_seconds);
 
   return (
     <main className="library page-full settings">
@@ -111,36 +93,108 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
           </>
         )}
 
-        {/* Windows build only: phones update from the app's own GitHub release (APK). */}
-        {!SERVER_MODE && (
         <section className="settings__group" aria-labelledby="set-updates">
           <h3 id="set-updates">{t("set.updates")}</h3>
-          <p className="muted">{t("set.version", { v: version })}</p>
+          <p className="muted num">
+            {t("set.version", { v: updates.version })}
+            {updates.versionCode ? ` (build ${updates.versionCode})` : ""}
+          </p>
+          <p className="muted">
+            {IS_ANDROID ? t("upd.androidHint") : t("upd.backgroundHint")}
+          </p>
           <div className="settings__row">
-            <Button onClick={() => void checkUpdate()} busy={checkingUpdate}>
-              {checkingUpdate ? t("set.checkingUpdate") : t("set.checkUpdate")}
+            <Button
+              onClick={() => void updates.checkNow(false)}
+              busy={updates.phase === "checking"}
+              disabled={offline || updates.phase === "downloading" || updates.phase === "installing"}
+            >
+              {updates.phase === "checking" ? t("set.checkingUpdate") : t("set.checkUpdate")}
             </Button>
-            {updateInfo?.has_update && (
+
+            {updates.phase === "ready" && (
+              <Button variant="primary" onClick={() => void updates.applyUpdate()}>
+                {IS_ANDROID ? t("upd.installNow") : t("upd.restartNow")}
+              </Button>
+            )}
+
+            {updates.phase === "available" && updates.info?.has_update && (
+              <Button variant="primary" onClick={() => void updates.startUpdate()}>
+                {updates.canAutoApply
+                  ? t("upd.updateNow")
+                  : t("set.downloadUpdate", { v: updates.info.latest_version })}
+              </Button>
+            )}
+
+            {updates.phase === "needs_permission" && (
               <>
-                <Button variant="primary" onClick={() => openRelease(updateInfo.download_url ?? updateInfo.release_url)}>
-                  {t("set.downloadUpdate", { v: updateInfo.latest_version })}
+                <Button variant="primary" onClick={() => void updates.openPermissionSettings()}>
+                  {t("upd.openSettings")}
                 </Button>
-                <Button variant="ghost" onClick={() => openRelease(updateInfo.release_url)}>
-                  {t("set.releaseNotes")}
+                <Button variant="secondary" onClick={() => void updates.applyUpdate()}>
+                  {t("upd.installNow")}
                 </Button>
               </>
             )}
+
+            {updates.info?.has_update && !IS_ANDROID && (
+              <Button variant="ghost" onClick={updates.openReleasePage}>
+                {t("set.releaseNotes")}
+              </Button>
+            )}
           </div>
-          {updateInfo && (
+
+          {updates.phase === "downloading" && (
+            <div className="xfer-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+              aria-valuenow={updPct !== null ? Math.round(updPct) : undefined}>
+              <div className={`xfer-bar__track${updPct === null ? " xfer-bar__track--indeterminate" : ""}`}>
+                <div
+                  className="xfer-bar__fill"
+                  style={updPct !== null ? { transform: `scaleX(${updPct / 100})` } : undefined}
+                />
+              </div>
+              <div className="xfer-bar__stats muted num">
+                <span>
+                  {updates.progress && updates.progress.downloaded_bytes > 0
+                    ? (updates.progress.total_bytes
+                      ? `${formatBytes(updates.progress.downloaded_bytes)} / ${formatBytes(updates.progress.total_bytes)}`
+                      : formatBytes(updates.progress.downloaded_bytes))
+                    : t("upd.downloading", { v: updates.info?.latest_version ?? "" })}
+                </span>
+                <span className="xfer-bar__metrics">
+                  {updPct !== null && <span>{Math.round(updPct)}%</span>}
+                  {updSpeed && <span>{updSpeed}</span>}
+                  {updEta && <span>{updEta}</span>}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {updates.phase === "up_to_date" && updates.info && (
+            <p className="muted" role="status">{t("set.upToDate", { v: updates.info.latest_version })}</p>
+          )}
+          {updates.phase === "available" && updates.info?.has_update && (
             <p className="muted" role="status">
-              {updateInfo.has_update
-                ? t("set.updateAvailable", { v: updateInfo.latest_version })
-                : t("set.upToDate", { v: updateInfo.latest_version })}
+              {t("set.updateAvailable", { v: updates.info.latest_version })}
+              {updates.info.size_bytes ? ` · ${t("upd.size", { size: formatBytes(updates.info.size_bytes) })}` : ""}
             </p>
           )}
-          {updateError && <p className="error" role="alert">{updateError}</p>}
+          {updates.phase === "ready" && updates.info && (
+            <p className="muted" role="status">
+              {t("upd.ready", { v: updates.info.latest_version })}
+              {downloadsActive && !IS_ANDROID ? ` ${t("upd.downloadsActiveWarn")}` : ""}
+            </p>
+          )}
+          {updates.phase === "needs_permission" && (
+            <p className="muted" role="status">{t("upd.needsPermission")}</p>
+          )}
+          {updates.phase === "installing" && (
+            <p className="muted" role="status">{t("upd.installing")}</p>
+          )}
+          {updates.info?.has_update && updates.info.release_notes && (
+            <p className="muted update-notes">{updates.info.release_notes}</p>
+          )}
+          {updates.error && <p className="error" role="alert">{engine(updates.error)}</p>}
         </section>
-        )}
 
         {!offline && (
         <section className="settings__group" aria-labelledby="set-help">
@@ -171,7 +225,7 @@ function AccountSection({ offline }: { offline: boolean }) {
     setBusy(kind);
     try {
       if (kind === "sync") {
-        await syncLibrary();
+        await syncLibrary(true);
         notify({ message: t("set.synced"), tone: "success", key: "sync" });
       } else {
         await logout();

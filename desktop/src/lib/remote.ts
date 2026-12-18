@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SidecarListeners } from "./sidecar";
 import {
-  isAlbum, isLibrarySong, isLyrics, isObject, isTrack, listOf,
-  type DownloadSummary, type JobState, type LibrarySong, type Lyrics, type QueueJob, type Settings, type TrackStage,
+  isAlbum, isLibrarySong, isLyrics, isObject, isSyncProgressEvent, isTrack, isTransferProgress, listOf,
+  type DownloadSummary, type JobState, type LibrarySong, type Lyrics, type QueueJob, type Settings, type TrackStage, type TransferProgress,
 } from "./types";
 
 // Server mode: the same request()/connect() contract as sidecar.ts, served by a Musyric server through the
@@ -19,6 +20,8 @@ const isSession = (v: unknown): v is Session =>
 const isApiResponse = (v: unknown): v is { status: number; body: unknown } => isObject(v) && isInt(v.status);
 const isSyncResult = (v: unknown): v is { downloaded: string[]; failed: string[] } =>
   isObject(v) && listOf(isStr)(v.downloaded) && listOf(isStr)(v.failed);
+const isDeleteLocalResult = (v: unknown): v is { deleted: number; freed_bytes: number; album_removed: boolean } =>
+  isObject(v) && isInt(v.deleted) && typeof v.freed_bytes === "number" && typeof v.album_removed === "boolean";
 
 // Errors from Rust that need their own handling; the texts match en["err.offline"] and en["err.sessionExpired"].
 export const OFFLINE_MESSAGE = "You are offline. Downloaded songs still play.";
@@ -139,8 +142,27 @@ const lyricsFile = (rel: string): string => rel.replace(/\.m4a$/i, ".lrc");
 // ---- Library: the server's list, cached for offline use, filtered to files on this device.
 
 const LIBRARY_CACHE = "musyric.remoteLibrary";
+const DEVICE_REMOVED_CACHE = "musyric.deviceOnlyRemoved";
 let serverLibrary: LibrarySong[] = readCache();
+let deviceRemoved: Set<string> = readDeviceRemoved();
 let syncing: Promise<void> | null = null;
+
+function readDeviceRemoved(): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(DEVICE_REMOVED_CACHE) ?? "[]");
+    return new Set(listOf(isStr)(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeDeviceRemoved(): void {
+  try {
+    window.localStorage.setItem(DEVICE_REMOVED_CACHE, JSON.stringify([...deviceRemoved]));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function readCache(): LibrarySong[] {
   try {
@@ -164,11 +186,16 @@ function allFiles(songs: readonly LibrarySong[]): string[] {
   return out;
 }
 
-/** Fetches the server's library and copies missing files to this device. Concurrent calls share one run. */
-export function syncLibrary(): Promise<void> {
+/** Fetches the server's library and copies missing files to this device. Concurrent calls share one run.
+ * When `includeDeviceRemoved` is true (manual Sync Now), previously device-removed songs are synced again. */
+export function syncLibrary(includeDeviceRemoved = false): Promise<void> {
   if (offlineMode) return Promise.reject(new Error(OFFLINE_MODE_BLOCKED));
   syncing ??= (async () => {
     try {
+      if (includeDeviceRemoved && deviceRemoved.size > 0) {
+        deviceRemoved.clear();
+        writeDeviceRemoved();
+      }
       const list = await api("GET", "/api/music/library");
       if (!listOf(isLibrarySong)(list)) throw new Error("Unexpected answer from the server.");
       serverLibrary = list;
@@ -177,7 +204,8 @@ export function syncLibrary(): Promise<void> {
       } catch {
         // cache full or unavailable: the next start syncs again
       }
-      const result = await call("remote_sync", { files: allFiles(list), force: false });
+      const toSync = list.filter((song) => !deviceRemoved.has(song.path));
+      const result = await call("remote_sync", { files: allFiles(toSync), force: false });
       if (!isSyncResult(result)) throw new Error("Unexpected answer from the app.");
     } finally {
       syncing = null;
@@ -306,7 +334,8 @@ const jobs = new Map<string, TrackedJob>();
 let nextJobId = 1;
 let listeners: SidecarListeners | null = null;
 let pollTimer: number | undefined;
-const POLL_MS = 2000;
+const POLL_IDLE_MS = 2000;
+const POLL_ACTIVE_MS = 1000;
 
 const STATE_OF: Record<string, JobState> = { PENDING: "queued", PROCESSING: "running", DONE: "finished", FAILED: "finished", CANCELLED: "cancelled" };
 const FINAL_STAGES: readonly TrackStage[] = ["done", "skipped", "not_found", "failed"];
@@ -314,17 +343,21 @@ const ALL_STAGES: readonly TrackStage[] = ["searching", "downloading", "lyrics",
 
 type ServerJob = {
   id: string; collection_id: number; artist: string; album: string; status: string; total: number;
-  progress: unknown[]; summary?: unknown; error?: string;
+  progress: unknown[]; active_progress?: unknown; summary?: unknown; error?: string;
 };
 const isServerJob = (v: unknown): v is ServerJob =>
   isObject(v) && isStr(v.id) && isInt(v.collection_id) && isStr(v.artist) && isStr(v.album) && isStr(v.status) &&
   isInt(v.total) && Array.isArray(v.progress) && (v.error === undefined || isStr(v.error));
 
-type ProgressEvent = { disc: number; track: number; title: string; index: number; total: number; stage: TrackStage; detail: string | null };
+type ProgressEvent = {
+  disc: number; track: number; title: string; index: number; total: number; stage: TrackStage;
+  detail: string | null; progress?: TransferProgress | null;
+};
 const isProgressEvent = (v: unknown): v is ProgressEvent =>
   isObject(v) && isInt(v.disc) && isInt(v.track) && isStr(v.title) && isInt(v.index) && isInt(v.total) &&
   ALL_STAGES.some((s) => s === v.stage) &&
-  (v.detail === null || v.detail === undefined || isStr(v.detail));
+  (v.detail === null || v.detail === undefined || isStr(v.detail)) &&
+  (v.progress === undefined || v.progress === null || isTransferProgress(v.progress));
 
 const snapshot = (): QueueJob[] => [...jobs.values()].map((j) => j.view).slice(-30);
 const active = (): boolean => [...jobs.values()].some((j) => j.view.state === "queued" || j.view.state === "running");
@@ -345,9 +378,24 @@ async function absorb(job: ServerJob): Promise<void> {
   const tracked = track(job);
   const events = job.progress.filter(isProgressEvent);
   for (const event of events.slice(tracked.seen)) {
-    listeners?.onTrack({ ...event, detail: event.detail ?? null, job_id: tracked.view.job_id, collection_id: job.collection_id });
+    listeners?.onTrack({
+      ...event,
+      detail: event.detail ?? null,
+      progress: event.progress ?? null,
+      job_id: tracked.view.job_id,
+      collection_id: job.collection_id,
+    });
   }
   tracked.seen = events.length;
+  if (job.status === "PROCESSING" && isProgressEvent(job.active_progress)) {
+    listeners?.onTrack({
+      ...job.active_progress,
+      detail: job.active_progress.detail ?? null,
+      progress: job.active_progress.progress ?? null,
+      job_id: tracked.view.job_id,
+      collection_id: job.collection_id,
+    });
+  }
   const finished = events.filter((e) => FINAL_STAGES.includes(e.stage)).length;
   tracked.view = { ...tracked.view, total: job.total, finished, state: STATE_OF[job.status] ?? "queued" };
   if (tracked.reported || tracked.view.state === "queued" || tracked.view.state === "running") return;
@@ -366,6 +414,8 @@ async function absorb(job: ServerJob): Promise<void> {
   listeners?.onFinished(summary);
 }
 
+const hasRunning = (): boolean => [...jobs.values()].some((j) => j.view.state === "running");
+
 async function poll(): Promise<void> {
   if (offlineMode) return;
   try {
@@ -377,7 +427,8 @@ async function poll(): Promise<void> {
   } catch {
     // offline for a moment: try again on the next tick
   }
-  pollTimer = !offlineMode && active() ? window.setTimeout(() => void poll(), POLL_MS) : undefined;
+  const interval = hasRunning() ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+  pollTimer = !offlineMode && active() ? window.setTimeout(() => void poll(), interval) : undefined;
 }
 
 function startPolling(): void {
@@ -461,6 +512,14 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       if (!itunes) { // the track list was not opened in this session: fetch its answers first
         itunes = (await withItunes((answers) => api("POST", "/api/music/tracks", { album, itunes: answers }))).answers;
       }
+      // If the user explicitly downloads an album again, clear any device-only exclusions for its songs.
+      if (isInt(album.collection_id) && deviceRemoved.size > 0) {
+        let changed = false;
+        for (const song of serverLibrary) {
+          if (song.collection_id === album.collection_id && deviceRemoved.delete(song.path)) changed = true;
+        }
+        if (changed) writeDeviceRemoved();
+      }
       const job = await api("POST", "/api/music/downloads", { album, keys: params.keys, urls: params.urls, itunes });
       if (!isServerJob(job)) throw new Error("Unexpected answer from the server.");
       const tracked = track(job);
@@ -506,6 +565,61 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       await refreshLyricsFile(path).catch(() => undefined);
       return result;
     }
+    case "delete_track": {
+      const path = isStr(params.path) ? params.path : "";
+      const rel = toRelative(path);
+      const scope = params.scope === "device" || offlineMode ? "device" : "everywhere";
+      if (scope === "everywhere") {
+        await api("DELETE", `/api/music/track?path=${encodeURIComponent(rel)}`);
+        serverLibrary = serverLibrary.filter((s) => s.path !== rel);
+        try {
+          window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(serverLibrary));
+        } catch {
+          // ignore cache errors
+        }
+        if (deviceRemoved.delete(rel)) writeDeviceRemoved();
+      } else {
+        deviceRemoved.add(rel);
+        writeDeviceRemoved();
+      }
+      const localRes = await call("remote_delete_local", { paths: [rel] });
+      const freed = isDeleteLocalResult(localRes) ? localRes.freed_bytes : 0;
+      const albumRemoved = isDeleteLocalResult(localRes) ? localRes.album_removed : false;
+      return { deleted: true, path, freed_bytes: freed, album_removed: albumRemoved };
+    }
+    case "delete_album": {
+      const collectionId = params.collection_id;
+      if (!isInt(collectionId)) throw new Error("collection_id must be an integer");
+      const scope = params.scope === "device" || offlineMode ? "device" : "everywhere";
+      const currentLocal = await localSongs();
+      const targetSongs = currentLocal.filter((s) => s.collection_id === collectionId);
+      const relPaths = targetSongs.map((s) => toRelative(s.path));
+      if (scope === "everywhere") {
+        await api("DELETE", `/api/music/albums/${collectionId}`);
+        serverLibrary = serverLibrary.filter((s) => s.collection_id !== collectionId);
+        try {
+          window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(serverLibrary));
+        } catch {
+          // ignore cache errors
+        }
+        let changed = false;
+        for (const rel of relPaths) {
+          if (deviceRemoved.delete(rel)) changed = true;
+        }
+        if (changed) writeDeviceRemoved();
+      } else {
+        for (const rel of relPaths) deviceRemoved.add(rel);
+        writeDeviceRemoved();
+      }
+      const localRes = relPaths.length > 0
+        ? await call("remote_delete_local", { paths: relPaths })
+        : { deleted: 0, freed_bytes: 0, album_removed: true };
+      return {
+        deleted_tracks: isDeleteLocalResult(localRes) ? localRes.deleted : relPaths.length,
+        freed_bytes: isDeleteLocalResult(localRes) ? localRes.freed_bytes : 0,
+        album_removed: isDeleteLocalResult(localRes) ? localRes.album_removed : true,
+      };
+    }
     default:
       throw new Error("This option is not available when the app uses a server.");
   }
@@ -513,6 +627,18 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
 
 export async function connect(next: SidecarListeners): Promise<() => void> {
   listeners = next;
+  let unlistenSync: UnlistenFn | null = null;
+  try {
+    unlistenSync = await listen<unknown>("remote://sync-progress", (e) => {
+      if (e.payload === null || e.payload === undefined) {
+        listeners?.onSyncProgress?.(null);
+      } else if (isSyncProgressEvent(e.payload)) {
+        listeners?.onSyncProgress?.(e.payload);
+      }
+    });
+  } catch {
+    // non-Tauri preview
+  }
   await sessionStatus();
   next.onSettings(SETTINGS());
   if (!offlineMode) {
@@ -520,6 +646,7 @@ export async function connect(next: SidecarListeners): Promise<() => void> {
     void syncLibrary().catch(() => undefined);
   }
   return () => {
+    unlistenSync?.();
     listeners = null;
     stopPolling();
   };

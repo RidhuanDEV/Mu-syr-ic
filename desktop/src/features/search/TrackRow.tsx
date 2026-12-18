@@ -1,13 +1,19 @@
-import { useState, type CSSProperties, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { Icon } from "../../components/ui/Icon";
 import { TextField } from "../../components/ui/TextField";
+import { formatBytes, formatEta, formatSpeed } from "../../lib/format";
 import { useI18n, type MessageKey } from "../../lib/i18n";
-import type { Track, TrackStage } from "../../lib/types";
+import type { Track, TrackStage, TransferProgress } from "../../lib/types";
 import type { PreviewStatus } from "./useTrackPreview";
 
-export type TrackProgress = { stage: TrackStage; detail: string | null };
+export type TrackProgress = {
+  stage: TrackStage;
+  detail: string | null;
+  progress?: TransferProgress | null;
+  updatedAt?: number;
+};
 
 const STAGE_KEY: Record<TrackStage, MessageKey> = {
   searching: "stage.searching",
@@ -58,6 +64,20 @@ export function TrackRow({
   const [link, setLink] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);
   const stage = progress?.stage;
+  const transfer = stage === "downloading" ? progress?.progress ?? null : null;
+  const isIndeterminate = stage === "searching" || stage === "lyrics" || stage === "tagging" ||
+    (stage === "downloading" && (transfer === null || transfer.percent === null));
+  const showProgressBar = stage === "searching" || stage === "downloading" || stage === "lyrics" || stage === "tagging";
+  const pct = transfer?.percent !== null && transfer?.percent !== undefined
+    ? Math.min(Math.max(transfer.percent, 0), 100)
+    : null;
+  const speedText = formatSpeed(transfer?.speed_bps);
+  const etaText = formatEta(transfer?.eta_seconds);
+  const bytesText = transfer && transfer.downloaded_bytes > 0
+    ? (transfer.total_bytes
+      ? `${formatBytes(transfer.downloaded_bytes)} / ${formatBytes(transfer.total_bytes)}`
+      : formatBytes(transfer.downloaded_bytes))
+    : null;
   const needsHelp = stage === "not_found" || stage === "failed" || (stage === "done" && progress?.detail);
   const errorId = `link-error-${track.disc_number}-${track.track_number}`;
   const hasPreview = Boolean(track.preview_url);
@@ -72,7 +92,7 @@ export function TrackRow({
     : previewStatus === "loading"
       ? t("track.previewLoading")
       : previewLabel;
-  const previewStyle = { "--preview-progress": `${Math.round(previewProgress * 100)}%` } as CSSProperties;
+  const previewPercent = `${Math.round(previewProgress * 100)}%`;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -97,7 +117,7 @@ export function TrackRow({
           type="button"
           className="track__preview"
           data-state={previewStatus}
-          style={previewStyle}
+          ref={(el) => { el?.style.setProperty("--preview-progress", previewPercent); }}
           disabled={!hasPreview}
           aria-label={previewLabel}
           aria-pressed={previewActive}
@@ -112,13 +132,35 @@ export function TrackRow({
           <span className="track__title">{track.title}</span>
         </Checkbox>
         <span className="track__meta">
-          {stage ? <span className={`stage stage--${stage}`}>{t(STAGE_KEY[stage])}</span>
+          {stage ? (
+            <span className={`stage stage--${stage} num`}>
+              {stage === "downloading" && pct !== null
+                ? `${Math.round(pct)}%${speedText ? ` · ${speedText}` : ""}`
+                : t(STAGE_KEY[stage])}
+            </span>
+          )
             : track.downloaded ? <span className="muted">{t("track.onDisk")}</span>
             : track.also_in[0] ? <span className="muted" title={track.also_in.join(", ")}>{t("track.inAlbum", { album: track.also_in[0] })}</span>
             : null}
           <span className="muted num">{formatDuration(track.duration_ms)}</span>
         </span>
       </div>
+      {showProgressBar && (
+        <div className="xfer-bar" role="progressbar"
+          aria-label={t("dl.trackProgressLabel", { title: track.title })}
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct !== null ? Math.round(pct) : undefined}>
+          <div className={`xfer-bar__track${isIndeterminate ? " xfer-bar__track--indeterminate" : ""}`}>
+            <div className="xfer-bar__fill" style={pct !== null ? { transform: `scaleX(${pct / 100})` } : undefined} />
+          </div>
+          {(bytesText || speedText || etaText) && (
+            <div className="xfer-bar__stats muted num">
+              {bytesText && <span>{bytesText}</span>}
+              {speedText && <span>{speedText}</span>}
+              {etaText && <span>{etaText}</span>}
+            </div>
+          )}
+        </div>
+      )}
       {previewStatus === "error" && <p className="track__detail" role="alert">{t("track.previewError")}</p>}
       {progress?.detail && <p className={`track__detail ${stage === "done" ? "track__detail--warn" : ""}`}>{engine(progress.detail)}</p>}
       {needsHelp && !linkOpen && (

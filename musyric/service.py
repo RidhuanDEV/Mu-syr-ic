@@ -4,7 +4,7 @@ import re
 import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 import requests
 
@@ -90,7 +90,8 @@ def _record(layout: AlbumLayout, track: TrackInfo, file_path: Path, duration: Op
 
 
 def download_track(layout: AlbumLayout, track: TrackInfo, on_stage: StageCallback,
-                   url: Optional[str] = None) -> str:
+                   url: Optional[str] = None,
+                   on_progress: Optional[Callable[[Dict[str, Any]], None]] = None) -> str:
     """Downloads, tags and records one track. Returns the final stage.
 
     `url` skips the YouTube search and downloads that video instead (the user picked it). It also
@@ -128,7 +129,10 @@ def download_track(layout: AlbumLayout, track: TrackInfo, on_stage: StageCallbac
     # The folder is one level deeper than sync_from_disk and the album "*.m4a" counts look.
     partial_dir = utils.ensure_dir(layout.album_dir / PARTIAL_DIR_NAME)
     partial_path = partial_dir / file_path.name
-    if not download_audio(url, partial_path, trim_offtopic=trim_offtopic) or not partial_path.is_file():
+    dl_kwargs: Dict[str, Any] = {"trim_offtopic": trim_offtopic}
+    if on_progress is not None:
+        dl_kwargs["on_progress"] = on_progress
+    if not download_audio(url, partial_path, **dl_kwargs) or not partial_path.is_file():
         on_stage("failed", "Download failed. YouTube may be asking for sign-in cookies; see the log.")
         return "failed"
     try:
@@ -338,6 +342,154 @@ def _inside_music_dir(raw: str) -> Path:
     if path.suffix.lower() != f".{config.AUDIO_FORMAT}" or not path.is_relative_to(root) or not path.is_file():
         raise ValueError("That track is not in your music folder.")
     return path
+
+
+def _safe_file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size if path.is_file() else 0
+    except OSError:
+        return 0
+
+
+def _cleanup_empty_album_dirs(album_dir: Path, music_root: Path) -> Tuple[int, bool]:
+    """Removes cover art and empty album/artist directories when no audio files remain.
+    Never uses recursive deletion and never removes music_root itself."""
+    freed = 0
+    try:
+        resolved_album = album_dir.resolve()
+        resolved_root = music_root.resolve()
+    except OSError:
+        return (0, False)
+    if resolved_album == resolved_root or not resolved_album.is_relative_to(resolved_root):
+        return (0, False)
+    if not resolved_album.is_dir():
+        return (0, True)
+
+    remaining_audio = any(resolved_album.glob(f"*.{config.AUDIO_FORMAT}"))
+    if remaining_audio:
+        return (0, False)
+
+    for cover_name in ("cover.jpg", "cover.jpeg", "cover.png"):
+        cover = resolved_album / cover_name
+        if cover.is_file():
+            freed += _safe_file_size(cover)
+            try:
+                cover.unlink()
+            except OSError:
+                pass
+
+    partial = resolved_album / PARTIAL_DIR_NAME
+    if partial.is_dir():
+        try:
+            partial.rmdir()
+        except OSError:
+            pass
+
+    try:
+        resolved_album.rmdir()
+    except OSError:
+        pass
+
+    artist_dir = resolved_album.parent
+    if artist_dir != resolved_root and artist_dir.is_relative_to(resolved_root):
+        try:
+            artist_dir.rmdir()
+        except OSError:
+            pass
+
+    return (freed, True)
+
+
+def delete_track(raw_path: str) -> Dict[str, Any]:
+    """Deletes a single downloaded track (.m4a + companion .lrc), updates SQLite, and cleans empty album dirs."""
+    path = _inside_music_dir(raw_path)
+    root = config.get_output_dir().resolve()
+    freed = _safe_file_size(path)
+    try:
+        path.unlink()
+    except OSError as err:
+        raise RuntimeError(FILE_IN_USE) from err
+
+    lrc = path.with_suffix(".lrc")
+    if lrc.is_file() and lrc.resolve().is_relative_to(root):
+        freed += _safe_file_size(lrc)
+        try:
+            lrc.unlink()
+        except OSError:
+            pass
+
+    extra_freed, album_empty = _cleanup_empty_album_dirs(path.parent, root)
+    freed += extra_freed
+    album_removed = db.delete_track_by_path(path) or album_empty
+    return {
+        "deleted": True,
+        "path": str(path),
+        "freed_bytes": freed,
+        "album_removed": album_removed,
+    }
+
+
+def delete_album(collection_id: int) -> Dict[str, Any]:
+    """Deletes every downloaded track in an album inside the active music folder, updates SQLite, and cleans dirs."""
+    root = config.get_output_dir().resolve()
+    rows = db.get_album_tracks(collection_id)
+    if not rows:
+        db.delete_album_records(collection_id)
+        return {"deleted_tracks": 0, "freed_bytes": 0, "album_removed": True}
+
+    deleted_tracks = 0
+    freed = 0
+    album_dirs: set[Path] = set()
+    first_error: Optional[OSError] = None
+
+    for row in rows:
+        candidate = Path(row["file_path"])
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved.suffix.lower() != f".{config.AUDIO_FORMAT}" or not resolved.is_relative_to(root):
+            continue
+        album_dirs.add(resolved.parent)
+        if not resolved.is_file():
+            continue
+        size = _safe_file_size(resolved)
+        try:
+            resolved.unlink()
+        except OSError as err:
+            if first_error is None:
+                first_error = err
+            continue
+        deleted_tracks += 1
+        freed += size
+        lrc = resolved.with_suffix(".lrc")
+        if lrc.is_file() and lrc.resolve().is_relative_to(root):
+            freed += _safe_file_size(lrc)
+            try:
+                lrc.unlink()
+            except OSError:
+                pass
+
+    album_removed = False
+    for album_dir in album_dirs:
+        extra_freed, emptied = _cleanup_empty_album_dirs(album_dir, root)
+        freed += extra_freed
+        if emptied:
+            album_removed = True
+
+    if first_error is not None:
+        db.prune_missing_files()
+        if deleted_tracks == 0:
+            raise RuntimeError(FILE_IN_USE) from first_error
+    else:
+        db.delete_album_records(collection_id)
+        album_removed = True
+
+    return {
+        "deleted_tracks": deleted_tracks,
+        "freed_bytes": freed,
+        "album_removed": album_removed,
+    }
 
 
 def read_lyrics(raw_path: str) -> Dict[str, Optional[str]]:

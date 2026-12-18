@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes } from "react";
 
 // "row": a full-width list item that selects something (album list).
-type Variant = "primary" | "secondary" | "ghost" | "row";
+type Variant = "primary" | "secondary" | "ghost" | "row" | "danger";
 
 type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className"> & {
   variant?: Variant;

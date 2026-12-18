@@ -11,6 +11,7 @@ import (
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/music"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/permission"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/role"
+	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/updates"
 	"github.com/RidhuanDEV/Mu-syr-ic/server/internal/user"
 	"log/slog"
 )
@@ -21,6 +22,7 @@ type Services struct {
 	Roles       *role.Service
 	Permissions *permission.Service
 	Music       *music.Service
+	Updates     *updates.Service
 }
 
 // MusicEngine builds the engine from configuration; cmd/api also hands it to the job runner.
@@ -70,7 +72,13 @@ func New(
 			Pool:    pool,
 			Queries: q,
 		},
-		Music: &music.Service{Queries: mq, Engine: MusicEngine(c), Shared: musicShared(c)},
+		Music: &music.Service{Queries: mq, Engine: MusicEngine(c), Shared: musicShared(c), Live: music.NewLiveProgressStore()},
+		Updates: &updates.Service{
+			DesktopRepo: c.UpdatesDesktopRepo,
+			AndroidRepo: c.UpdatesAndroidRepo,
+			GitHubToken: c.UpdatesGitHubToken,
+			CacheTTL:    time.Duration(c.UpdatesCacheTTLSeconds) * time.Second,
+		},
 	}
 }
 

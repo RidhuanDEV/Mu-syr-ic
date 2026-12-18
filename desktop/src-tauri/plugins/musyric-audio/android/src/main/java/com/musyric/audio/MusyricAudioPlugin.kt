@@ -3,16 +3,21 @@ package com.musyric.audio
 import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -64,6 +69,11 @@ internal class RepeatModeArgs {
 @InvokeArg
 internal class VolumeArgs {
     var volume: Float = 1.0f
+}
+
+@InvokeArg
+internal class InstallApkArgs {
+    var path: String = ""
 }
 
 @InvokeArg
@@ -454,5 +464,75 @@ class MusyricAudioPlugin(private val activity: Activity) : Plugin(activity) {
             activity.moveTaskToBack(true)
         }
         invoke.resolve()
+    }
+
+    @Command
+    fun getAppVersionCode(invoke: Invoke) {
+        try {
+            val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
+            val obj = JSObject()
+            obj.put("versionCode", PackageInfoCompat.getLongVersionCode(info))
+            obj.put("versionName", info.versionName ?: "")
+            invoke.resolve(obj)
+        } catch (err: Exception) {
+            invoke.reject("Could not read app version: ${err.message}")
+        }
+    }
+
+    @Command
+    fun canInstallPackages(invoke: Invoke) {
+        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            activity.packageManager.canRequestPackageInstalls()
+        val obj = JSObject()
+        obj.put("allowed", allowed)
+        invoke.resolve(obj)
+    }
+
+    @Command
+    fun openInstallPermissionSettings(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            mainHandler.post {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${activity.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                activity.startActivity(intent)
+            }
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun installApk(invoke: Invoke) {
+        val args = invoke.parseArgs(InstallApkArgs::class.java)
+        val rawPath = args.path.trim()
+        if (rawPath.isEmpty()) {
+            invoke.reject("APK path is required.")
+            return
+        }
+        try {
+            val updatesRoot = File(activity.cacheDir, "updates").canonicalFile
+            val apkFile = File(rawPath).canonicalFile
+            if (!apkFile.path.startsWith(updatesRoot.path + File.separator) ||
+                !apkFile.name.endsWith(".apk", ignoreCase = true) ||
+                !apkFile.isFile
+            ) {
+                invoke.reject("Invalid APK update file path.")
+                return
+            }
+            val authority = "${activity.packageName}.musyric.updateprovider"
+            val uri = FileProvider.getUriForFile(activity, authority, apkFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            mainHandler.post {
+                activity.startActivity(intent)
+            }
+            invoke.resolve()
+        } catch (err: Exception) {
+            invoke.reject("Could not launch installer: ${err.message}")
+        }
     }
 }

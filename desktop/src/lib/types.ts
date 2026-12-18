@@ -40,6 +40,26 @@ export type TrackStage =
   | "searching" | "downloading" | "lyrics" | "tagging"
   | "done" | "skipped" | "not_found" | "failed";
 
+export type TransferProgress = {
+  percent: number | null;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  speed_bps: number | null;
+  eta_seconds: number | null;
+};
+
+export type SyncProgressEvent = {
+  file: string;
+  title: string;
+  file_index: number;
+  file_total: number;
+  percent: number | null;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  speed_bps: number | null;
+  eta_seconds: number | null;
+};
+
 export type TrackEvent = {
   job_id: number;
   collection_id: number;
@@ -50,6 +70,7 @@ export type TrackEvent = {
   total: number;
   stage: TrackStage;
   detail: string | null;
+  progress?: TransferProgress | null;
 };
 
 export type DownloadSummary = {
@@ -99,12 +120,31 @@ export type LibrarySnapshot = { albums: HistoryEntry[]; songs: LibrarySong[] };
 
 export type Lyrics = { synced: string | null; plain: string | null };
 
+export type DeleteTrackResult = {
+  deleted: boolean;
+  path: string;
+  freed_bytes: number;
+  album_removed: boolean;
+};
+
+export type DeleteAlbumResult = {
+  deleted_tracks: number;
+  freed_bytes: number;
+  album_removed: boolean;
+};
+
 export type UpdateInfo = {
   current_version: string;
   latest_version: string;
   has_update: boolean;
   release_url: string;
   download_url: string | null;
+  release_notes?: string | null;
+  published_at?: string | null;
+  sha256?: string | null;
+  size_bytes?: number | null;
+  latest_version_code?: number | null;
+  mandatory?: boolean;
 };
 
 export type TrackKey = `${number}-${number}`;
@@ -138,9 +178,31 @@ export const isHistoryEntry = (v: unknown): v is HistoryEntry =>
   isNullable(isInt)(v.track_count) && isNullable(isStr)(v.year) && isNullable(isStr)(v.folder_path) &&
   isInt(v.downloaded_tracks);
 
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+export const isTransferProgress = (v: unknown): v is TransferProgress =>
+  isObject(v) &&
+  isNullable(isNum)(v.percent) &&
+  isNum(v.downloaded_bytes) &&
+  isNullable(isNum)(v.total_bytes) &&
+  isNullable(isNum)(v.speed_bps) &&
+  isNullable(isNum)(v.eta_seconds);
+
+export const isSyncProgressEvent = (v: unknown): v is SyncProgressEvent =>
+  isObject(v) &&
+  isStr(v.file) &&
+  isStr(v.title) &&
+  isInt(v.file_index) &&
+  isInt(v.file_total) &&
+  isNullable(isNum)(v.percent) &&
+  isNum(v.downloaded_bytes) &&
+  isNullable(isNum)(v.total_bytes) &&
+  isNullable(isNum)(v.speed_bps) &&
+  isNullable(isNum)(v.eta_seconds);
+
 export const isTrackEvent = (v: unknown): v is TrackEvent =>
   isObject(v) && isInt(v.job_id) && isInt(v.collection_id) && isNullable(isStr)(v.detail) && isInt(v.disc) && isInt(v.track) && isStr(v.title) && isInt(v.index) && isInt(v.total) &&
-  isStage(v.stage);
+  isStage(v.stage) && (v.progress === undefined || v.progress === null || isTransferProgress(v.progress));
 
 export const isDownloadSummary = (v: unknown): v is DownloadSummary =>
   isObject(v) && isInt(v.job_id) && isInt(v.collection_id) && isInt(v.done) && isInt(v.skipped) && isInt(v.not_found) &&
@@ -176,6 +238,18 @@ export const isLibrarySnapshot = (v: unknown): v is LibrarySnapshot =>
 export const isLyrics = (v: unknown): v is Lyrics =>
   isObject(v) && isNullable(isStr)(v.synced) && isNullable(isStr)(v.plain);
 
+export const isDeleteTrackResult = (v: unknown): v is DeleteTrackResult =>
+  isObject(v) && isBool(v.deleted) && isStr(v.path) && isNum(v.freed_bytes) && isBool(v.album_removed);
+
+export const isDeleteAlbumResult = (v: unknown): v is DeleteAlbumResult =>
+  isObject(v) && isInt(v.deleted_tracks) && isNum(v.freed_bytes) && isBool(v.album_removed);
+
 export const isUpdateInfo = (v: unknown): v is UpdateInfo =>
   isObject(v) && isStr(v.current_version) && isStr(v.latest_version) &&
-  isBool(v.has_update) && isStr(v.release_url) && isNullable(isStr)(v.download_url);
+  isBool(v.has_update) && isStr(v.release_url) && isNullable(isStr)(v.download_url) &&
+  (v.release_notes === undefined || v.release_notes === null || isStr(v.release_notes)) &&
+  (v.published_at === undefined || v.published_at === null || isStr(v.published_at)) &&
+  (v.sha256 === undefined || v.sha256 === null || isStr(v.sha256)) &&
+  (v.size_bytes === undefined || v.size_bytes === null || isNum(v.size_bytes)) &&
+  (v.latest_version_code === undefined || v.latest_version_code === null || isInt(v.latest_version_code)) &&
+  (v.mandatory === undefined || isBool(v.mandatory));

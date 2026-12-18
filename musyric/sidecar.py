@@ -143,6 +143,10 @@ class DownloadQueue:
         with self._lock:
             return any(j.state in ("queued", "running") for j in self._jobs)
 
+    def busy_collection(self, collection_id: int) -> bool:
+        with self._lock:
+            return any(j.state in ("queued", "running") and j.album.collection_id == collection_id for j in self._jobs)
+
     def add(self, album: AlbumInfo, keys: List[Key], urls: Dict[Key, str]) -> Dict[str, Any]:
         with self._lock:
             active = [j for j in self._jobs if j.state in ("queued", "running")]
@@ -208,7 +212,10 @@ def _run_job(job: Job) -> None:
             def on_stage(stage: str, detail: Optional[str] = None, base: Dict[str, Any] = base) -> None:
                 _emit({"event": "track", "data": {**base, "stage": stage, "detail": detail}})
 
-            outcome = service.download_track(layout, track, on_stage, url=job.urls.get(key))
+            def on_progress(progress: Dict[str, Any], base: Dict[str, Any] = base) -> None:
+                _emit({"event": "track", "data": {**base, "stage": "downloading", "detail": None, "progress": progress}})
+
+            outcome = service.download_track(layout, track, on_stage, url=job.urls.get(key), on_progress=on_progress)
             summary[outcome] += 1
             job.finished += 1
             QUEUE._publish()
@@ -269,6 +276,21 @@ def _set_settings(params: Dict[str, Any]) -> Dict[str, Any]:
     return _publish_settings()
 
 
+def _delete_track(params: Dict[str, Any]) -> Dict[str, Any]:
+    raw_path = _require_str(params, "path", max_len=1000)
+    collection_id = params.get("collection_id")
+    if isinstance(collection_id, int) and not isinstance(collection_id, bool) and QUEUE.busy_collection(collection_id):
+        raise RuntimeError("Wait for this album's download to finish before deleting songs from it.")
+    return service.delete_track(raw_path)
+
+
+def _delete_album(params: Dict[str, Any]) -> Dict[str, Any]:
+    collection_id = _require_int(params, "collection_id")
+    if QUEUE.busy_collection(collection_id):
+        raise RuntimeError("Wait for this album's download to finish before deleting it.")
+    return service.delete_album(collection_id)
+
+
 METHODS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
     "ping": lambda _p: {"pong": True},
     "albums": lambda p: service.list_albums(_require_str(p, "artist")),
@@ -282,6 +304,8 @@ METHODS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
     "library_tracks": lambda p: service.library_tracks(_require_int(p, "collection_id")),
     "library_all_tracks": lambda _p: service.library_all_tracks(),
     "library_snapshot": lambda _p: service.library_snapshot(),
+    "delete_track": _delete_track,
+    "delete_album": _delete_album,
     "lyrics": lambda p: service.read_lyrics(_require_str(p, "path", max_len=1000)),
     "save_lyrics": lambda p: service.save_lyrics(_require_str(p, "path", max_len=1000), _require_str(p, "text", max_len=60_000)),
     "save_lyrics_offset": lambda p: service.save_lyrics_offset(_require_str(p, "path", max_len=1000), _require_int(p, "offset_ms")),

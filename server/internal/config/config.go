@@ -86,6 +86,12 @@ type Config struct {
 	MusicJobsEnabled       bool
 	// MusicEngineThreads sizes the one shared engine process for quick requests (0 = a new process per request).
 	MusicEngineThreads int
+	// App auto-update metadata proxy (GitHub Releases with in-memory TTL cache).
+	UpdatesDesktopRepo     string
+	UpdatesAndroidRepo     string
+	UpdatesGitHubToken     string
+	UpdatesCacheTTLSeconds int
+	UpdatesRefreshSecret   string
 }
 
 var (
@@ -396,6 +402,16 @@ func Load() (Config, error) {
 	}
 	if c.MusicEngineThreads < 0 || c.MusicEngineThreads > 32 {
 		return c, errors.New("MUSIC_ENGINE_THREADS must be between 0 and 32")
+	}
+	c.UpdatesDesktopRepo = strings.TrimSpace(getenv("UPDATES_DESKTOP_REPO", "ilhamdsofyan/Mu-syr-ic"))
+	c.UpdatesAndroidRepo = strings.TrimSpace(getenv("UPDATES_ANDROID_REPO", "RidhuanDEV/Mu-syr-ic"))
+	c.UpdatesGitHubToken = strings.TrimSpace(os.Getenv("UPDATES_GITHUB_TOKEN"))
+	c.UpdatesRefreshSecret = strings.TrimSpace(os.Getenv("UPDATES_REFRESH_SECRET"))
+	if c.UpdatesCacheTTLSeconds, err = integer("UPDATES_CACHE_TTL_SECONDS", 300); err != nil {
+		return c, err
+	}
+	if c.UpdatesCacheTTLSeconds < 10 || c.UpdatesCacheTTLSeconds > 86400 {
+		return c, errors.New("UPDATES_CACHE_TTL_SECONDS must be between 10 and 86400")
 	}
 	return c, nil
 }

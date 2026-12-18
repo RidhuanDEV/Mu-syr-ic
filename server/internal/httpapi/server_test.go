@@ -70,8 +70,11 @@ func TestRegistryAndOpenAPI(t *testing.T) {
 		expected := 401
 		if ep.Public {
 			expected = ep.Status
-			if ep.ID == "auth.register" || ep.ID == "auth.login" || ep.ID == "auth.refresh" || ep.ID == "auth.logout" {
+			if ep.ID == "auth.register" || ep.ID == "auth.login" || ep.ID == "auth.refresh" || ep.ID == "auth.logout" ||
+				ep.ID == "updates.check" || ep.ID == "updates.tauri" {
 				expected = 400
+			} else if ep.ID == "updates.refresh" {
+				expected = 403
 			}
 		}
 		if response.Code != expected {

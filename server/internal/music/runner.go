@@ -13,12 +13,68 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// LiveProgressStore tracks the most recent byte/stage event for active jobs in memory,
+// keeping high-frequency transfer speed updates out of Postgres JSONB columns.
+type LiveProgressStore struct {
+	mu   sync.RWMutex
+	last map[string]json.RawMessage
+}
+
+func NewLiveProgressStore() *LiveProgressStore {
+	return &LiveProgressStore{last: map[string]json.RawMessage{}}
+}
+
+func (l *LiveProgressStore) Set(jobID string, event json.RawMessage) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.last[jobID] = append(json.RawMessage(nil), event...)
+}
+
+func (l *LiveProgressStore) Get(jobID string) json.RawMessage {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	v := l.last[jobID]
+	if len(v) == 0 {
+		return nil
+	}
+	return append(json.RawMessage(nil), v...)
+}
+
+func (l *LiveProgressStore) Delete(jobID string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.last, jobID)
+}
+
+// isByteProgressEvent reports whether an event carries intermediate yt-dlp byte transfer metrics
+// (stored only in memory so the persisted stage log stays compact).
+func isByteProgressEvent(raw json.RawMessage) bool {
+	var peek struct {
+		Stage    string          `json:"stage"`
+		Progress json.RawMessage `json:"progress"`
+	}
+	if json.Unmarshal(raw, &peek) != nil {
+		return false
+	}
+	return peek.Stage == "downloading" && len(peek.Progress) > 0 && string(peek.Progress) != "null"
+}
+
 // Runner processes download jobs inside the API process. Delivery is at-least-once: a job whose runner dies
 // is claimed again after its lease expires. That is safe because the engine skips tracks already on disk.
 type Runner struct {
 	Queries     musyricdb.Querier
 	Engine      Engine
 	Logger      *slog.Logger
+	Live        *LiveProgressStore
 	Concurrency int
 	Lease       time.Duration // how long a claim lasts without renewal
 	Renew       time.Duration // how often a running job renews its lease and saves progress
@@ -139,14 +195,21 @@ func (r *Runner) process(parent context.Context, job musyricdb.DownloadJob) {
 	}
 	ctx, stop := context.WithTimeout(parent, r.JobTimeout)
 	defer stop()
+	defer r.Live.Delete(job.ID)
 	progress := &progressLog{}
+	onEvent := func(event json.RawMessage) {
+		r.Live.Set(job.ID, event)
+		if !isByteProgressEvent(event) {
+			progress.add(event)
+		}
+	}
 	type result struct {
 		summary json.RawMessage
 		err     error
 	}
 	done := make(chan result, 1)
 	go func() {
-		summary, err := r.Engine.Call(ctx, job.UserID, "download", request.workerParams(), progress.add)
+		summary, err := r.Engine.Call(ctx, job.UserID, "download", request.workerParams(), onEvent)
 		done <- result{summary, err}
 	}()
 

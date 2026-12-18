@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "./components/ui/Button";
 import { Icon, type IconName } from "./components/ui/Icon";
 import { ToastProvider, useToast } from "./components/ui/Toast";
-import { DownloadsView } from "./features/downloads/DownloadsView";
+import { DownloadsView, type ActiveTrackSnapshot } from "./features/downloads/DownloadsView";
 import { GuideView } from "./features/guide/GuideView";
 import { LibraryView } from "./features/library/LibraryView";
 import { Walkthrough, walkthroughSeen } from "./features/onboarding/Walkthrough";
@@ -17,12 +17,14 @@ import { QueueTray } from "./features/player/QueueTray";
 import { progressKey, SearchView } from "./features/search/SearchView";
 import type { TrackProgress } from "./features/search/TrackRow";
 import { SettingsView } from "./features/settings/SettingsView";
+import { UpdateBanner } from "./features/updates/UpdateBanner";
+import { UpdateProvider } from "./features/updates/UpdateProvider";
 import { I18nProvider, useI18n, type MessageKey, type Translate } from "./lib/i18n";
 import { connect, IS_PHONE, request, SERVER_MODE } from "./lib/engine";
 import { hapticTap, IS_ANDROID, minimizeApp, onAndroidBack } from "./lib/nativeAudio";
 import { isOfflineMode, onOfflineModeChange } from "./lib/remote";
 import { ServerGate } from "./features/account/ServerGate";
-import { isObject, isQueueJob, isSettings, listOf, type DownloadSummary, type QueueJob, type Settings } from "./lib/types";
+import { isObject, isQueueJob, isSettings, listOf, type DownloadSummary, type QueueJob, type Settings, type SyncProgressEvent } from "./lib/types";
 import "./App.css";
 
 type Engine = "starting" | "ready" | "stopped";
@@ -60,9 +62,11 @@ export default function App() {
   return (
     <I18nProvider>
       <Toasts>
-        <PlayerProvider>
-          {SERVER_MODE ? <ServerGate><Shell /></ServerGate> : <Shell />}
-        </PlayerProvider>
+        <UpdateProvider>
+          <PlayerProvider>
+            {SERVER_MODE ? <ServerGate><Shell /></ServerGate> : <Shell />}
+          </PlayerProvider>
+        </UpdateProvider>
       </Toasts>
     </I18nProvider>
   );
@@ -93,6 +97,8 @@ function Shell() {
   const [libraryVisited, setLibraryVisited] = useState<boolean>(() => SERVER_MODE && isOfflineMode());
   const [jobs, setJobs] = useState<QueueJob[]>([]);
   const [progress, setProgress] = useState<ReadonlyMap<string, TrackProgress>>(new Map());
+  const [activeTracks, setActiveTracks] = useState<ReadonlyMap<number, ActiveTrackSnapshot>>(new Map());
+  const [syncProgress, setSyncProgress] = useState<SyncProgressEvent | null>(null);
   const [lastSummary, setLastSummary] = useState<DownloadSummary | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [libraryRefresh, setLibraryRefresh] = useState(0);
@@ -134,15 +140,31 @@ function Shell() {
     let cancelled = false;
     setEngine("starting");
     connect({
-      onTrack: (e) => setProgress((prev) =>
-        new Map(prev).set(progressKey(e.collection_id, e.disc, e.track), { stage: e.stage, detail: e.detail })),
+      onTrack: (e) => {
+        const now = Date.now();
+        setProgress((prev) =>
+          new Map(prev).set(progressKey(e.collection_id, e.disc, e.track), {
+            stage: e.stage,
+            detail: e.detail,
+            progress: e.progress ?? null,
+            updatedAt: now,
+          }));
+        setActiveTracks((prev) => new Map(prev).set(e.job_id, { ...e, updatedAt: now }));
+      },
       onFinished: (s) => {
         setLastSummary(s);
+        setActiveTracks((prev) => {
+          if (!prev.has(s.job_id)) return prev;
+          const next = new Map(prev);
+          next.delete(s.job_id);
+          return next;
+        });
         setLibraryRefresh((n) => n + 1);
         finishedRef.current(s);
       },
       onQueue: setJobs,
       onSettings: setSettings,
+      onSyncProgress: setSyncProgress,
       onStopped: () => {
         setEngine("stopped");
         stoppedRef.current();
@@ -276,6 +298,11 @@ function Shell() {
   }, [miniMode, enterMiniMode, exitMiniMode]);
 
   const activeJobs = jobs.filter((j) => j.state === "queued" || j.state === "running").length;
+  const activeCollectionIds = useMemo(
+    () => new Set(jobs.filter((j) => j.state === "queued" || j.state === "running").map((j) => j.collection_id)),
+    [jobs],
+  );
+  const bumpLibrary = useCallback(() => setLibraryRefresh((n) => n + 1), []);
   const ready = engine === "ready";
   const visibleTabs = offline ? TABS.filter((tab) => tab.id !== "search" && tab.id !== "downloads") : TABS;
   const statusKind: StatusKind = offline && engine !== "stopped" ? "offline" : engine;
@@ -313,6 +340,7 @@ function Shell() {
         </header>
 
         <div className="content">
+          <UpdateBanner downloadsActive={activeJobs > 0} />
           <div className="content__main">
             {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
             {!offline && (
@@ -322,10 +350,19 @@ function Shell() {
             )}
             {libraryVisited && (
               <div className="content__view" hidden={view !== "library"}>
-                <LibraryView refreshKey={libraryRefresh} offline={offline} onPlayed={() => setView("nowplaying")} backRef={libraryBackRef} />
+                <LibraryView
+                  refreshKey={libraryRefresh}
+                  offline={offline}
+                  activeCollectionIds={activeCollectionIds}
+                  onLibraryChanged={bumpLibrary}
+                  onPlayed={() => setView("nowplaying")}
+                  backRef={libraryBackRef}
+                />
               </div>
             )}
-            {!offline && view === "downloads" && <DownloadsView jobs={jobs} />}
+            {!offline && view === "downloads" && (
+              <DownloadsView jobs={jobs} activeTracks={activeTracks} syncProgress={syncProgress} />
+            )}
             {view === "settings" && <SettingsView settings={settings} downloadsActive={activeJobs > 0} offline={offline} onReplayTour={replayTour} />}
             {view === "guide" && <GuideView onReplayTour={replayTour} offline={offline} />}
             {view === "nowplaying" && (

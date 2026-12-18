@@ -94,6 +94,12 @@ var Definitions = []Endpoint{
 	{"music.lyrics.save", "PUT", "/api/music/lyrics", "music", "Save a song's lyrics", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
 	{"music.lyrics.offset", "PUT", "/api/music/lyrics/offset", "music", "Save a lyrics sync offset", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
 	{"music.lyrics.refetch", "POST", "/api/music/lyrics/refetch", "music", "Look up a song's lyrics again", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
+	{"music.track.delete", "DELETE", "/api/music/track", "music", "Delete a downloaded track", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
+	{"music.album.delete", "DELETE", "/api/music/albums/{collection_id}", "music", "Delete all downloaded tracks in an album", "", false, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
+	// App auto-update metadata proxy (public, cached in memory; refresh guarded by shared secret).
+	{"updates.check", "GET", "/api/updates/check", "updates", "Check for latest app update", "", true, AuditNone, CacheOff, RatePublic, 200, AuditRead},
+	{"updates.tauri", "GET", "/api/updates/tauri/{target}/{arch}/{current_version}", "updates", "Tauri v2 updater endpoint", "", true, AuditNone, CacheOff, RatePublic, 200, AuditRead},
+	{"updates.refresh", "POST", "/api/updates/refresh", "updates", "Invalidate and refresh update cache", "", true, AuditNone, CacheOff, RateInternal, 200, AuditUnsupported},
 }
 
 func Resolve(c config.Config) (map[EndpointID]Endpoint, error) {

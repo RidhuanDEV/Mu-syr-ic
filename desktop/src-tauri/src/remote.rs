@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_http::reqwest::{self, Method, StatusCode, Url};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
@@ -57,6 +58,72 @@ pub struct ApiResponse {
 pub struct SyncResult {
     downloaded: Vec<String>,
     failed: Vec<String>,
+}
+
+#[derive(Serialize, Default, Debug, PartialEq, Eq)]
+pub struct DeleteLocalResult {
+    deleted: usize,
+    freed_bytes: u64,
+    album_removed: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct SyncProgressPayload {
+    file: String,
+    title: String,
+    file_index: usize,
+    file_total: usize,
+    percent: Option<f64>,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    speed_bps: Option<f64>,
+    eta_seconds: Option<f64>,
+}
+
+/// Exponential moving average speed tracker so KB/s and MB/s displays stay readable without jitter.
+struct SpeedTracker {
+    window_start: Instant,
+    window_bytes: u64,
+    ema_bps: Option<f64>,
+}
+
+impl SpeedTracker {
+    fn new() -> Self {
+        Self {
+            window_start: Instant::now(),
+            window_bytes: 0,
+            ema_bps: None,
+        }
+    }
+
+    fn record(&mut self, bytes: u64, now: Instant) -> Option<f64> {
+        self.window_bytes += bytes;
+        let elapsed = now.duration_since(self.window_start).as_secs_f64();
+        if elapsed >= 0.2 {
+            let instant_bps = self.window_bytes as f64 / elapsed;
+            let smoothed = match self.ema_bps {
+                Some(prev) => prev * 0.7 + instant_bps * 0.3,
+                None => instant_bps,
+            };
+            self.ema_bps = Some(smoothed);
+            self.window_start = now;
+            self.window_bytes = 0;
+        }
+        self.ema_bps
+    }
+}
+
+fn display_title_for_rel(rel: &str) -> String {
+    let stem = Path::new(rel)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(rel);
+    let (_, _, title) = parse_track_filename(stem);
+    if title.is_empty() {
+        stem.to_string()
+    } else {
+        title
+    }
 }
 
 #[derive(Deserialize)]
@@ -455,33 +522,49 @@ pub async fn remote_api(
 /// unless `force` is set (used after lyrics change on the server).
 #[tauri::command]
 pub async fn remote_sync(
+    app: AppHandle,
     files: Vec<String>,
     force: bool,
     remote: State<'_, Remote>,
 ) -> Result<SyncResult, String> {
     let mut result = SyncResult::default();
+    let mut queue: Vec<(String, PathBuf)> = Vec::new();
     for rel in files {
-        let local = match remote.local_path(&rel) {
-            Ok(path) => path,
-            Err(_) => {
-                result.failed.push(rel);
-                continue;
+        match remote.local_path(&rel) {
+            Ok(path) => {
+                if force || !path.is_file() {
+                    queue.push((rel, path));
+                }
             }
-        };
-        if !force && local.is_file() {
-            continue;
-        }
-        match fetch_file(&remote, &rel, &local).await {
-            Ok(true) => result.downloaded.push(rel),
-            Ok(false) => {}
-            Err(err) if err == "SESSION_EXPIRED" || err == "OFFLINE" => return Err(err),
             Err(_) => result.failed.push(rel),
         }
+    }
+    let total = queue.len();
+    for (idx, (rel, local)) in queue.into_iter().enumerate() {
+        match fetch_file(&app, &remote, &rel, &local, idx + 1, total).await {
+            Ok(true) => result.downloaded.push(rel),
+            Ok(false) => {}
+            Err(err) if err == "SESSION_EXPIRED" || err == "OFFLINE" => {
+                let _ = app.emit("remote://sync-progress", Option::<SyncProgressPayload>::None);
+                return Err(err);
+            }
+            Err(_) => result.failed.push(rel),
+        }
+    }
+    if total > 0 {
+        let _ = app.emit("remote://sync-progress", Option::<SyncProgressPayload>::None);
     }
     Ok(result)
 }
 
-async fn fetch_file(remote: &Remote, rel: &str, local: &Path) -> Result<bool, String> {
+async fn fetch_file(
+    app: &AppHandle,
+    remote: &Remote,
+    rel: &str,
+    local: &Path,
+    file_index: usize,
+    file_total: usize,
+) -> Result<bool, String> {
     let query: String = url_encode(rel);
     let response = remote
         .send(
@@ -497,6 +580,7 @@ async fn fetch_file(remote: &Remote, rel: &str, local: &Path) -> Result<bool, St
     if !response.status().is_success() {
         return Err(format!("download failed: {}", response.status()));
     }
+    let total_bytes = response.content_length();
     if let Some(parent) = local.parent() {
         tokio::fs::create_dir_all(parent)
             .await
@@ -510,15 +594,68 @@ async fn fetch_file(remote: &Remote, rel: &str, local: &Path) -> Result<bool, St
         .await
         .map_err(|e| e.to_string())?;
     let mut stream = response.bytes_stream();
+    let title = display_title_for_rel(rel);
+    let emit_progress = rel.to_ascii_lowercase().ends_with(".m4a");
+    let mut downloaded: u64 = 0;
+    let mut tracker = SpeedTracker::new();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(network_error)?;
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        downloaded += chunk.len() as u64;
+        if emit_progress {
+            let now = Instant::now();
+            let speed = tracker.record(chunk.len() as u64, now);
+            if now.duration_since(last_emit) >= Duration::from_millis(200) {
+                last_emit = now;
+                let percent = total_bytes
+                    .filter(|&t| t > 0)
+                    .map(|t| ((downloaded as f64 / t as f64) * 100.0).clamp(0.0, 100.0));
+                let eta_seconds = match (total_bytes, speed) {
+                    (Some(t), Some(bps)) if t > downloaded && bps > 1.0 => {
+                        Some((t - downloaded) as f64 / bps)
+                    }
+                    _ => None,
+                };
+                let _ = app.emit(
+                    "remote://sync-progress",
+                    Some(SyncProgressPayload {
+                        file: rel.to_string(),
+                        title: title.clone(),
+                        file_index,
+                        file_total,
+                        percent,
+                        downloaded_bytes: downloaded,
+                        total_bytes,
+                        speed_bps: speed,
+                        eta_seconds,
+                    }),
+                );
+            }
+        }
     }
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
     tokio::fs::rename(&part, local)
         .await
         .map_err(|e| e.to_string())?;
+    if emit_progress {
+        let _ = app.emit(
+            "remote://sync-progress",
+            Some(SyncProgressPayload {
+                file: rel.to_string(),
+                title,
+                file_index,
+                file_total,
+                percent: Some(100.0),
+                downloaded_bytes: downloaded,
+                total_bytes: total_bytes.or(Some(downloaded)),
+                speed_bps: tracker.ema_bps,
+                eta_seconds: Some(0.0),
+            }),
+        );
+    }
     Ok(true)
 }
 
@@ -682,6 +819,363 @@ pub async fn remote_scan_local(remote: State<'_, Remote>) -> Result<Vec<LocalSca
         .map_err(|e| e.to_string())
 }
 
+fn delete_local_files_in(music_dir: &Path, paths: &[String]) -> Result<DeleteLocalResult, String> {
+    let mut result = DeleteLocalResult::default();
+    let mut album_dirs: Vec<PathBuf> = Vec::new();
+    for rel in paths {
+        let clean = clean_relative(rel)?;
+        let is_m4a = clean
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("m4a"));
+        if !is_m4a {
+            return Err("Invalid file path.".into());
+        }
+        let target = music_dir.join(&clean);
+        if let Some(parent) = target.parent() {
+            if !album_dirs.iter().any(|p| p == parent) {
+                album_dirs.push(parent.to_path_buf());
+            }
+        }
+        if target.is_file() {
+            let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+            std::fs::remove_file(&target)
+                .map_err(|_| "Could not delete the file because it is currently in use.".to_string())?;
+            result.deleted += 1;
+            result.freed_bytes += size;
+        }
+        let lrc = target.with_extension("lrc");
+        if lrc.is_file() {
+            let size = std::fs::metadata(&lrc).map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(&lrc).is_ok() {
+                result.freed_bytes += size;
+            }
+        }
+    }
+
+    for album_dir in album_dirs {
+        if !album_dir.is_dir() || album_dir == music_dir {
+            continue;
+        }
+        let has_remaining_m4a = std::fs::read_dir(&album_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                e.path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("m4a"))
+            });
+        if has_remaining_m4a {
+            continue;
+        }
+        for cover_name in ["cover.jpg", "cover.jpeg", "cover.png"] {
+            let cover = album_dir.join(cover_name);
+            if cover.is_file() {
+                let size = std::fs::metadata(&cover).map(|m| m.len()).unwrap_or(0);
+                if std::fs::remove_file(&cover).is_ok() {
+                    result.freed_bytes += size;
+                }
+            }
+        }
+        let _ = std::fs::remove_dir(&album_dir);
+        if let Some(artist_dir) = album_dir.parent() {
+            if artist_dir != music_dir && artist_dir.starts_with(music_dir) {
+                let _ = std::fs::remove_dir(artist_dir);
+            }
+        }
+        result.album_removed = true;
+    }
+
+    Ok(result)
+}
+
+/// Deletes one or more downloaded tracks (.m4a + .lrc) from this device's local music folder
+/// and removes cover art + empty album/artist directories when no audio files remain.
+#[tauri::command]
+pub async fn remote_delete_local(
+    paths: Vec<String>,
+    remote: State<'_, Remote>,
+) -> Result<DeleteLocalResult, String> {
+    let dir = remote.music_dir.clone();
+    tokio::task::spawn_blocking(move || delete_local_files_in(&dir, &paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct UpdateProgressPayload {
+    percent: Option<f64>,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    speed_bps: Option<f64>,
+    eta_seconds: Option<f64>,
+}
+
+const GITHUB_ANDROID_MANIFEST_URL: &str =
+    "https://github.com/RidhuanDEV/Mu-syr-ic/releases/latest/download/android-manifest.json";
+
+fn is_allowed_update_download_url(raw: &str, saved_server: Option<&str>) -> bool {
+    let Ok(url) = Url::parse(raw) else {
+        return false;
+    };
+    if url.scheme() != "https" {
+        // Only allow http when pointing at the user's configured local/LAN server origin.
+        if let Some(srv) = saved_server {
+            return raw.starts_with(srv);
+        }
+        return false;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    if host == "github.com"
+        || host == "objects.githubusercontent.com"
+        || host == "release-assets.githubusercontent.com"
+        || host.ends_with(".githubusercontent.com")
+    {
+        return true;
+    }
+    if let Some(srv) = saved_server {
+        if let Ok(srv_url) = Url::parse(srv) {
+            if srv_url.origin() == url.origin() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// Checks for an app update through the Musyric server's public `/api/updates/check` endpoint,
+/// falling back to the GitHub Android manifest when the server is unconfigured or unreachable.
+#[tauri::command]
+pub async fn remote_check_update(
+    server_override: Option<String>,
+    platform: String,
+    arch: String,
+    current_version: String,
+    version_code: Option<i64>,
+    remote: State<'_, Remote>,
+) -> Result<Value, String> {
+    let server = {
+        let session = remote.session.lock().await;
+        session.saved.server.clone()
+    }
+    .or_else(|| server_override.and_then(|raw| parse_server(&raw).ok()));
+
+    if let Some(origin) = server {
+        let mut qs = format!(
+            "/api/updates/check?platform={}&arch={}&version={}",
+            url_encode(&platform),
+            url_encode(&arch),
+            url_encode(&current_version)
+        );
+        if let Some(code) = version_code.filter(|&c| c > 0) {
+            qs.push_str(&format!("&version_code={code}"));
+        }
+        if let Ok(url) = Url::parse(&origin).and_then(|b| b.join(&qs)) {
+            if let Ok(resp) = remote
+                .client
+                .get(url)
+                .timeout(Duration::from_secs(12))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(bytes) = resp.bytes().await {
+                        if let Ok(env) = serde_json::from_slice::<Envelope<Value>>(&bytes) {
+                            return Ok(env.data);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback for Android when the user's server is offline or does not expose /api/updates/check yet.
+    if platform.eq_ignore_ascii_case("android") {
+        let resp = remote
+            .client
+            .get(GITHUB_ANDROID_MANIFEST_URL)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(network_error)?;
+        if !resp.status().is_success() {
+            return Err("Could not check for updates. Check your internet connection and try again.".into());
+        }
+        let manifest: Value = resp
+            .json()
+            .await
+            .map_err(|_| "Unexpected update manifest from GitHub.".to_string())?;
+        let latest_ver = manifest
+            .get("version")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&current_version)
+            .to_string();
+        let latest_code = manifest.get("version_code").and_then(|v| v.as_i64()).unwrap_or(0);
+        let has_update = match version_code {
+            Some(cur) if cur > 0 && latest_code > 0 => latest_code > cur,
+            _ => latest_ver != current_version,
+        };
+        return Ok(serde_json::json!({
+            "current_version": current_version,
+            "latest_version": latest_ver,
+            "latest_version_code": latest_code,
+            "has_update": has_update,
+            "release_url": format!("https://github.com/RidhuanDEV/Mu-syr-ic/releases/tag/android-{latest_ver}"),
+            "download_url": manifest.get("apk_url").cloned().unwrap_or(Value::Null),
+            "sha256": manifest.get("sha256").cloned().unwrap_or(Value::Null),
+            "size_bytes": manifest.get("size_bytes").cloned().unwrap_or(Value::Null),
+            "release_notes": manifest.get("notes").cloned().unwrap_or(Value::Null),
+            "published_at": manifest.get("published_at").cloned().unwrap_or(Value::Null),
+            "mandatory": manifest.get("mandatory").and_then(|v| v.as_bool()).unwrap_or(false),
+        }));
+    }
+
+    Err("Could not check for updates. Check your internet connection and try again.".into())
+}
+
+/// Streams a signed APK update into `app_cache_dir/updates/`, verifies SHA-256 when provided,
+/// emits throttled `update://progress` events, and returns the local APK path for Android PackageInstaller.
+#[tauri::command]
+pub async fn remote_download_apk(
+    app: AppHandle,
+    url: String,
+    expected_sha256: Option<String>,
+    remote: State<'_, Remote>,
+) -> Result<String, String> {
+    let saved_server = {
+        let session = remote.session.lock().await;
+        session.saved.server.clone()
+    };
+    if !is_allowed_update_download_url(&url, saved_server.as_deref()) {
+        return Err("Unsupported update download URL.".into());
+    }
+    let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    let updates_dir = cache_dir.join("updates");
+    tokio::fs::create_dir_all(&updates_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let final_path = updates_dir.join("Musyric-update.apk");
+    let part_path = updates_dir.join("Musyric-update.apk.part");
+
+    let response = remote
+        .client
+        .get(&url)
+        .timeout(Duration::from_secs(600))
+        .send()
+        .await
+        .map_err(network_error)?;
+    if !response.status().is_success() {
+        return Err(format!("Update download failed ({}).", response.status()));
+    }
+    let total_bytes = response.content_length();
+    let mut file = tokio::fs::File::create(&part_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut stream = response.bytes_stream();
+    let mut downloaded: u64 = 0;
+    let mut tracker = SpeedTracker::new();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    while let Some(chunk) = stream.next().await {
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(err) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&part_path).await;
+                let _ = app.emit("update://progress", Option::<UpdateProgressPayload>::None);
+                return Err(network_error(err));
+            }
+        };
+        if let Err(err) = file.write_all(&chunk).await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            let _ = app.emit("update://progress", Option::<UpdateProgressPayload>::None);
+            return Err(err.to_string());
+        }
+        hasher.update(&chunk);
+        downloaded += chunk.len() as u64;
+        let now = Instant::now();
+        let speed = tracker.record(chunk.len() as u64, now);
+        if now.duration_since(last_emit) >= Duration::from_millis(200) {
+            last_emit = now;
+            let percent = total_bytes
+                .filter(|&t| t > 0)
+                .map(|t| ((downloaded as f64 / t as f64) * 100.0).clamp(0.0, 100.0));
+            let eta_seconds = match (total_bytes, speed) {
+                (Some(t), Some(bps)) if t > downloaded && bps > 1.0 => {
+                    Some((t - downloaded) as f64 / bps)
+                }
+                _ => None,
+            };
+            let _ = app.emit(
+                "update://progress",
+                Some(UpdateProgressPayload {
+                    percent,
+                    downloaded_bytes: downloaded,
+                    total_bytes,
+                    speed_bps: speed,
+                    eta_seconds,
+                }),
+            );
+        }
+    }
+
+    file.flush().await.map_err(|e| e.to_string())?;
+    drop(file);
+
+    if let Some(expected) = expected_sha256.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
+        let actual = hex_lower(&hasher.finalize());
+        if actual != expected {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            let _ = app.emit("update://progress", Option::<UpdateProgressPayload>::None);
+            return Err("Downloaded update failed integrity verification (SHA-256 mismatch).".into());
+        }
+    }
+
+    tokio::fs::rename(&part_path, &final_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "update://progress",
+        Some(UpdateProgressPayload {
+            percent: Some(100.0),
+            downloaded_bytes: downloaded,
+            total_bytes: total_bytes.or(Some(downloaded)),
+            speed_bps: tracker.ema_bps,
+            eta_seconds: Some(0.0),
+        }),
+    );
+    Ok(final_path.to_string_lossy().into_owned())
+}
+
+/// Removes leftover cached APK update files after a successful app launch.
+#[tauri::command]
+pub async fn remote_cleanup_updates(app: AppHandle) -> Result<(), String> {
+    let Ok(cache_dir) = app.path().app_cache_dir() else {
+        return Ok(());
+    };
+    let updates_dir = cache_dir.join("updates");
+    for name in ["Musyric-update.apk", "Musyric-update.apk.part"] {
+        let _ = tokio::fs::remove_file(updates_dir.join(name)).await;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,5 +1287,59 @@ mod tests {
         assert_eq!(found[0].title, "15 Step");
         assert_eq!(found[0].cover.as_deref(), Some("Radiohead/In Rainbows/cover.jpg"));
         assert!(found[0].has_lyrics);
+    }
+
+    #[test]
+    fn deletes_local_tracks_and_cleans_empty_album() {
+        let base = std::env::temp_dir().join(format!("musyric-del-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let album_dir = base.join("Radiohead").join("In Rainbows");
+        std::fs::create_dir_all(&album_dir).unwrap();
+        std::fs::write(album_dir.join("cover.jpg"), b"jpg").unwrap();
+        std::fs::write(album_dir.join("01 - 15 Step.m4a"), b"m4a-1").unwrap();
+        std::fs::write(album_dir.join("01 - 15 Step.lrc"), b"lrc-1").unwrap();
+        std::fs::write(album_dir.join("02 - Nude.m4a"), b"m4a-2").unwrap();
+
+        // Precision probe: reject traversal & non-m4a
+        assert!(delete_local_files_in(&base, &["../outside.m4a".into()]).is_err());
+        assert!(delete_local_files_in(&base, &["Radiohead/In Rainbows/cover.jpg".into()]).is_err());
+
+        // Delete 1 of 2 tracks: album & cover remain
+        let r1 = delete_local_files_in(&base, &["Radiohead/In Rainbows/01 - 15 Step.m4a".into()]).unwrap();
+        assert_eq!(r1.deleted, 1);
+        assert!(!r1.album_removed);
+        assert!(album_dir.join("cover.jpg").is_file());
+        assert!(!album_dir.join("01 - 15 Step.lrc").exists());
+
+        // Delete last track: cover and empty dirs cleaned up
+        let r2 = delete_local_files_in(&base, &["Radiohead/In Rainbows/02 - Nude.m4a".into()]).unwrap();
+        assert_eq!(r2.deleted, 1);
+        assert!(r2.album_removed);
+        assert!(!album_dir.exists());
+        assert!(base.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn update_download_url_allowlist() {
+        assert!(is_allowed_update_download_url(
+            "https://github.com/RidhuanDEV/Mu-syr-ic/releases/download/android-0.2.24/Musyric-android.apk",
+            None
+        ));
+        assert!(is_allowed_update_download_url(
+            "https://objects.githubusercontent.com/some/asset",
+            None
+        ));
+        assert!(is_allowed_update_download_url(
+            "https://music.example.com/apk/latest.apk",
+            Some("https://music.example.com")
+        ));
+        for bad in [
+            "http://github.com/RidhuanDEV/Mu-syr-ic/releases/download/a/b.apk",
+            "https://evil.example.com/Musyric-android.apk",
+            "file:///tmp/evil.apk",
+        ] {
+            assert!(!is_allowed_update_download_url(bad, Some("https://music.example.com")), "{bad} must be refused");
+        }
     }
 }

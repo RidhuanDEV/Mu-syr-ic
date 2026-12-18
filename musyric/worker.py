@@ -95,7 +95,10 @@ def _download(params: Dict[str, Any]) -> Dict[str, Any]:
         def on_stage(stage: str, detail: Optional[str] = None, base: Dict[str, Any] = base) -> None:
             sidecar._emit({"event": "track", "data": {**base, "stage": stage, "detail": detail}})
 
-        outcome = service.download_track(layout, track, on_stage, url=urls.get(key))
+        def on_progress(progress: Dict[str, Any], base: Dict[str, Any] = base) -> None:
+            sidecar._emit({"event": "track", "data": {**base, "stage": "downloading", "detail": None, "progress": progress}})
+
+        outcome = service.download_track(layout, track, on_stage, url=urls.get(key), on_progress=on_progress)
         summary[outcome] += 1
     summary["folder"] = str(layout.album_dir)
     return summary
@@ -125,6 +128,8 @@ def _methods(root: Path) -> Dict[str, Callable[[Dict[str, Any]], Any]]:
         "save_lyrics": lambda p: service.save_lyrics(path_param(p), sidecar._require_str(p, "text", max_len=60_000)),
         "save_lyrics_offset": lambda p: service.save_lyrics_offset(path_param(p), sidecar._require_int(p, "offset_ms")),
         "refetch_lyrics": lambda p: service.refetch_lyrics(path_param(p)),
+        "delete_track": lambda p: service.delete_track(path_param(p)),
+        "delete_album": lambda p: service.delete_album(sidecar._require_int(p, "collection_id")),
         "settings": lambda _p: service.settings_dict(),
         "set_quality": _set_quality,
     }

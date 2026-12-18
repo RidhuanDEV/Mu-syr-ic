@@ -61,7 +61,7 @@ func run() error {
 	// before the database pool closes.
 	runnerDone := make(chan struct{})
 	if c.MusicJobsEnabled && services.Music.Queries != nil {
-		runner := &music.Runner{Queries: services.Music.Queries, Engine: app.MusicEngine(c), Logger: logger.With("component", "music-runner"), Concurrency: c.MusicWorkerConcurrency}
+		runner := &music.Runner{Queries: services.Music.Queries, Engine: app.MusicEngine(c), Logger: logger.With("component", "music-runner"), Live: services.Music.Live, Concurrency: c.MusicWorkerConcurrency}
 		go func() { defer close(runnerDone); runner.Run(ctx) }()
 		logger.Info("music download runner started", "concurrency", c.MusicWorkerConcurrency)
 	} else {

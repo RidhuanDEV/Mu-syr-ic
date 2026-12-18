@@ -480,6 +480,34 @@ def update_track_durations(updates: List[Tuple[float, str]]) -> None:
     with closing(get_connection()) as conn, conn:
         conn.executemany("UPDATE tracks SET duration = ? WHERE file_path = ?", updates)
 
+
+def delete_track_by_path(file_path: Path) -> bool:
+    """Removes a single track row matching file_path and prunes its parent album if empty.
+    Returns True if the parent album was also removed."""
+    init_db()
+    target = _norm_path(str(file_path))
+    with closing(get_connection()) as conn, conn:
+        rows = conn.execute("SELECT id, collection_id, file_path FROM tracks").fetchall()
+        matched_ids = [(r["id"],) for r in rows if _norm_path(r["file_path"]) == target]
+        if matched_ids:
+            conn.executemany("DELETE FROM tracks WHERE id = ?", matched_ids)
+        cur = conn.execute("""
+            DELETE FROM albums
+            WHERE NOT EXISTS (
+                SELECT 1 FROM tracks WHERE tracks.collection_id = albums.collection_id
+            )
+        """)
+        return cur.rowcount > 0
+
+
+def delete_album_records(collection_id: int) -> bool:
+    """Removes all track rows and the album row for collection_id. Returns True if an album row was removed."""
+    init_db()
+    with closing(get_connection()) as conn, conn:
+        conn.execute("DELETE FROM tracks WHERE collection_id = ?", (collection_id,))
+        cur = conn.execute("DELETE FROM albums WHERE collection_id = ?", (collection_id,))
+        return cur.rowcount > 0
+
 def get_all_history(sync: bool = True) -> List[Dict[str, Any]]:
     """Returns all downloaded albums with their track counts from SQLite."""
     init_db()
