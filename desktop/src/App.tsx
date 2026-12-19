@@ -14,7 +14,7 @@ import {
 import { PlayerBar } from "./features/player/PlayerBar";
 import { PlayerProvider, usePlayer } from "./features/player/PlayerProvider";
 import { QueueTray } from "./features/player/QueueTray";
-import { progressKey, SearchView } from "./features/search/SearchView";
+import { progressKey, SearchView, type DeletedLibrarySignal } from "./features/search/SearchView";
 import type { TrackProgress } from "./features/search/TrackRow";
 import { SettingsView } from "./features/settings/SettingsView";
 import { UpdateBanner } from "./features/updates/UpdateBanner";
@@ -108,6 +108,7 @@ function Shell() {
   const jobAlbumsRef = useRef<Map<number, Album>>(new Map());
   const [settings, setSettings] = useState<Settings | null>(null);
   const [libraryRefresh, setLibraryRefresh] = useState(0);
+  const [deletedSignal, setDeletedSignal] = useState<DeletedLibrarySignal>({ version: 0 });
   const [miniMode, setMiniMode] = useState(false);
   const [trayExpanded, setTrayExpandedState] = useState(initialTrayExpanded);
   const setTrayExpanded = (expanded: boolean) => {
@@ -328,7 +329,10 @@ function Shell() {
     () => new Set(jobs.filter((j) => j.state === "queued" || j.state === "running").map((j) => j.collection_id)),
     [jobs],
   );
-  const bumpLibrary = useCallback(() => setLibraryRefresh((n) => n + 1), []);
+  const handleLibraryChanged = useCallback((info?: Omit<DeletedLibrarySignal, "version">) => {
+    setLibraryRefresh((n) => n + 1);
+    setDeletedSignal((prev) => ({ version: prev.version + 1, ...info }));
+  }, []);
   const rememberJobAlbum = useCallback((jobId: number, album: Album) => {
     jobAlbumsRef.current.set(jobId, album);
   }, []);
@@ -393,13 +397,13 @@ function Shell() {
         </header>
 
         <div className="content">
-          <UpdateBanner downloadsActive={activeJobs > 0} />
+          {(SERVER_MODE || IS_ANDROID) && <UpdateBanner downloadsActive={activeJobs > 0} />}
           <div className="content__main">
             {/* Search and Library stay mounted so their results, ticks and open album survive a trip elsewhere. */}
             {!offline && (
               <div className="content__view" hidden={view !== "search"}>
                 <SearchView active={view === "search"} engineReady={ready} progress={progress} jobs={jobs}
-                  lastSummary={lastSummary} onAlbumQueued={rememberJobAlbum} backRef={searchBackRef} />
+                  lastSummary={lastSummary} deletedSignal={deletedSignal} onAlbumQueued={rememberJobAlbum} backRef={searchBackRef} />
               </div>
             )}
             {libraryVisited && (
@@ -407,8 +411,8 @@ function Shell() {
                 <LibraryView
                   refreshKey={libraryRefresh}
                   offline={offline}
-                  activeCollectionIds={activeCollectionIds}
-                  onLibraryChanged={bumpLibrary}
+                  activeAlbumIds={activeCollectionIds}
+                  onLibraryChanged={handleLibraryChanged}
                   onStorageMeasured={setStorageUsage}
                   onPlayed={() => setView("nowplaying")}
                   backRef={libraryBackRef}

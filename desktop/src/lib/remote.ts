@@ -196,13 +196,19 @@ export function syncLibrary(includeDeviceRemoved = false): Promise<void> {
         deviceRemoved.clear();
         writeDeviceRemoved();
       }
+      const previous = serverLibrary;
       const list = await api("GET", "/api/music/library");
       if (!listOf(isLibrarySong)(list)) throw new Error("Unexpected answer from the server.");
+      const nextPaths = new Set(list.map((s) => s.path));
+      const removed = previous.filter((s) => !nextPaths.has(s.path)).map((s) => s.path);
       serverLibrary = list;
       try {
         window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(list));
       } catch {
         // cache full or unavailable: the next start syncs again
+      }
+      if (removed.length > 0) {
+        await call("remote_delete_local", { paths: removed }).catch(() => undefined);
       }
       const toSync = list.filter((song) => !deviceRemoved.has(song.path));
       const result = await call("remote_sync", { files: allFiles(toSync), force: false });
@@ -570,7 +576,7 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
     case "library_tracks": {
       const id = params.collection_id;
       return (await localSongs()).filter((s) => s.collection_id === id)
-        .map(({ disc, track: number, title, path, cover, has_lyrics }) => ({ disc, track: number, title, path, cover, has_lyrics }));
+        .map(({ disc, track: number, title, path, cover, has_lyrics, size_bytes }) => ({ disc, track: number, title, path, cover, has_lyrics, size_bytes }));
     }
     case "lyrics":
       return readLyrics(isStr(params.path) ? params.path : "");
@@ -592,23 +598,44 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       const path = isStr(params.path) ? params.path : "";
       const rel = toRelative(path);
       const scope = params.scope === "device" || offlineMode ? "device" : "everywhere";
+      let collectionId = 0;
+      let rawPaths = [rel];
+      const existingSong = serverLibrary.find((s) => s.path === rel);
+      if (existingSong) collectionId = existingSong.collection_id;
       if (scope === "everywhere") {
-        await api("DELETE", `/api/music/track?path=${encodeURIComponent(rel)}`);
-        serverLibrary = serverLibrary.filter((s) => s.path !== rel);
+        const res = await api("DELETE", `/api/music/track?path=${encodeURIComponent(rel)}`);
+        if (isObject(res)) {
+          if (isInt(res.collection_id)) collectionId = res.collection_id;
+          if (listOf(isStr)(res.deleted_paths) && res.deleted_paths.length > 0) rawPaths = res.deleted_paths;
+        }
+        const deletedSet = new Set(rawPaths);
+        serverLibrary = serverLibrary.filter((s) => !deletedSet.has(s.path));
         try {
           window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(serverLibrary));
         } catch {
           // ignore cache errors
         }
-        if (deviceRemoved.delete(rel)) writeDeviceRemoved();
+        let changed = false;
+        for (const p of rawPaths) {
+          if (deviceRemoved.delete(p)) changed = true;
+        }
+        if (changed) writeDeviceRemoved();
       } else {
         deviceRemoved.add(rel);
         writeDeviceRemoved();
       }
-      const localRes = await call("remote_delete_local", { paths: [rel] });
+      const localRes = await call("remote_delete_local", { paths: rawPaths });
       const freed = isDeleteLocalResult(localRes) ? localRes.freed_bytes : 0;
       const albumRemoved = isDeleteLocalResult(localRes) ? localRes.album_removed : false;
-      return { deleted: true, path, freed_bytes: freed, album_removed: albumRemoved };
+      return {
+        collection_id: collectionId,
+        deleted: true,
+        path,
+        deleted_paths: rawPaths.map(toLocal),
+        deleted_album: albumRemoved,
+        album_removed: albumRemoved,
+        freed_bytes: freed,
+      };
     }
     case "delete_album": {
       const collectionId = params.collection_id;
@@ -616,10 +643,15 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       const scope = params.scope === "device" || offlineMode ? "device" : "everywhere";
       const currentLocal = await localSongs();
       const targetSongs = currentLocal.filter((s) => s.collection_id === collectionId);
-      const relPaths = targetSongs.map((s) => toRelative(s.path));
+      let relPaths = targetSongs.map((s) => toRelative(s.path));
       if (scope === "everywhere") {
-        await api("DELETE", `/api/music/albums/${collectionId}`);
-        serverLibrary = serverLibrary.filter((s) => s.collection_id !== collectionId);
+        const res = await api("DELETE", `/api/music/albums/${collectionId}`);
+        if (isObject(res) && listOf(isStr)(res.deleted_paths) && res.deleted_paths.length > 0) {
+          const merged = new Set([...relPaths, ...res.deleted_paths]);
+          relPaths = [...merged];
+        }
+        const deletedSet = new Set(relPaths);
+        serverLibrary = serverLibrary.filter((s) => s.collection_id !== collectionId && !deletedSet.has(s.path));
         try {
           window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(serverLibrary));
         } catch {
@@ -637,10 +669,16 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
       const localRes = relPaths.length > 0
         ? await call("remote_delete_local", { paths: relPaths })
         : { deleted: 0, freed_bytes: 0, album_removed: true };
+      const deletedCount = isDeleteLocalResult(localRes) ? localRes.deleted : relPaths.length;
+      const freed = isDeleteLocalResult(localRes) ? localRes.freed_bytes : 0;
+      const albumRemoved = isDeleteLocalResult(localRes) ? localRes.album_removed : true;
       return {
-        deleted_tracks: isDeleteLocalResult(localRes) ? localRes.deleted : relPaths.length,
-        freed_bytes: isDeleteLocalResult(localRes) ? localRes.freed_bytes : 0,
-        album_removed: isDeleteLocalResult(localRes) ? localRes.album_removed : true,
+        collection_id: collectionId,
+        deleted_tracks: deletedCount,
+        deleted_paths: relPaths.map(toLocal),
+        deleted_album: albumRemoved,
+        album_removed: albumRemoved,
+        freed_bytes: freed,
       };
     }
     default:

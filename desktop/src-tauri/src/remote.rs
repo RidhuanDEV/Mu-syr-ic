@@ -785,8 +785,14 @@ fn scan_local_dir(music_dir: &Path) -> Vec<LocalScanTrack> {
                     .and_then(|s| s.to_str())
                     .unwrap_or(&file_name);
                 let (disc, track, title) = parse_track_filename(stem);
-                let has_lyrics = path.with_extension("lrc").is_file();
-                let size_bytes = file_entry.metadata().map(|m| m.len()).unwrap_or(0);
+                let lrc_path = path.with_extension("lrc");
+                let has_lyrics = lrc_path.is_file();
+                let mut size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                if has_lyrics {
+                    size_bytes = size_bytes.saturating_add(
+                        std::fs::metadata(&lrc_path).map(|m| m.len()).unwrap_or(0),
+                    );
+                }
                 out.push(LocalScanTrack {
                     path: format!("{artist}/{album}/{file_name}"),
                     artist: artist.clone(),
@@ -822,6 +828,66 @@ pub async fn remote_scan_local(remote: State<'_, Remote>) -> Result<Vec<LocalSca
         .map_err(|e| e.to_string())
 }
 
+fn is_symlink_path(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn cleanup_empty_album_dirs_local(album_dir: &Path, music_dir: &Path) -> (u64, bool) {
+    let Ok(base) = music_dir.canonicalize() else {
+        return (0, false);
+    };
+    if !album_dir.is_dir() || is_symlink_path(album_dir) {
+        return (0, false);
+    }
+    let Ok(resolved_album) = album_dir.canonicalize() else {
+        return (0, false);
+    };
+    if resolved_album == base || !resolved_album.starts_with(&base) {
+        return (0, false);
+    }
+    let Ok(entries) = std::fs::read_dir(album_dir) else {
+        return (0, false);
+    };
+    let mut covers = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            return (0, false);
+        };
+        if ft.is_symlink() {
+            return (0, false);
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if ft.is_file() && matches!(name.as_str(), "cover.jpg" | "cover.jpeg" | "cover.png") {
+            covers.push(path);
+            continue;
+        }
+        return (0, false);
+    }
+    let mut freed = 0u64;
+    for cov in covers {
+        let size = std::fs::metadata(&cov).map(|m| m.len()).unwrap_or(0);
+        if std::fs::remove_file(cov).is_ok() {
+            freed = freed.saturating_add(size);
+        }
+    }
+    let removed = std::fs::remove_dir(album_dir).is_ok();
+    if removed {
+        if let Some(artist_dir) = album_dir.parent() {
+            if !is_symlink_path(artist_dir) {
+                if let Ok(resolved_artist) = artist_dir.canonicalize() {
+                    if resolved_artist != base && resolved_artist.starts_with(&base) {
+                        let _ = std::fs::remove_dir(artist_dir);
+                    }
+                }
+            }
+        }
+    }
+    (freed, removed)
+}
+
 fn delete_local_files_in(music_dir: &Path, paths: &[String]) -> Result<DeleteLocalResult, String> {
     let mut result = DeleteLocalResult::default();
     let mut album_dirs: Vec<PathBuf> = Vec::new();
@@ -832,6 +898,18 @@ fn delete_local_files_in(music_dir: &Path, paths: &[String]) -> Result<DeleteLoc
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("m4a"));
         if !is_m4a {
+            return Err("Invalid file path.".into());
+        }
+        let mut has_symlink = false;
+        let mut cur = music_dir.to_path_buf();
+        for comp in clean.components() {
+            cur.push(comp);
+            if is_symlink_path(&cur) {
+                has_symlink = true;
+                break;
+            }
+        }
+        if has_symlink {
             return Err("Invalid file path.".into());
         }
         let target = music_dir.join(&clean);
@@ -848,7 +926,7 @@ fn delete_local_files_in(music_dir: &Path, paths: &[String]) -> Result<DeleteLoc
             result.freed_bytes += size;
         }
         let lrc = target.with_extension("lrc");
-        if lrc.is_file() {
+        if lrc.is_file() && !is_symlink_path(&lrc) {
             let size = std::fs::metadata(&lrc).map(|m| m.len()).unwrap_or(0);
             if std::fs::remove_file(&lrc).is_ok() {
                 result.freed_bytes += size;
@@ -857,39 +935,11 @@ fn delete_local_files_in(music_dir: &Path, paths: &[String]) -> Result<DeleteLoc
     }
 
     for album_dir in album_dirs {
-        if !album_dir.is_dir() || album_dir == music_dir {
-            continue;
+        let (cover_freed, removed) = cleanup_empty_album_dirs_local(&album_dir, music_dir);
+        result.freed_bytes = result.freed_bytes.saturating_add(cover_freed);
+        if removed {
+            result.album_removed = true;
         }
-        let has_remaining_m4a = std::fs::read_dir(&album_dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|e| {
-                e.path()
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("m4a"))
-            });
-        if has_remaining_m4a {
-            continue;
-        }
-        for cover_name in ["cover.jpg", "cover.jpeg", "cover.png"] {
-            let cover = album_dir.join(cover_name);
-            if cover.is_file() {
-                let size = std::fs::metadata(&cover).map(|m| m.len()).unwrap_or(0);
-                if std::fs::remove_file(&cover).is_ok() {
-                    result.freed_bytes += size;
-                }
-            }
-        }
-        let _ = std::fs::remove_dir(&album_dir);
-        if let Some(artist_dir) = album_dir.parent() {
-            if artist_dir != music_dir && artist_dir.starts_with(music_dir) {
-                let _ = std::fs::remove_dir(artist_dir);
-            }
-        }
-        result.album_removed = true;
     }
 
     Ok(result)
@@ -1290,6 +1340,37 @@ mod tests {
         assert_eq!(found[0].title, "15 Step");
         assert_eq!(found[0].cover.as_deref(), Some("Radiohead/In Rainbows/cover.jpg"));
         assert!(found[0].has_lyrics);
+        assert_eq!(found[0].size_bytes, 15);
+    }
+
+    #[test]
+    fn deletes_local_tracks_safely() {
+        let base = std::env::temp_dir().join(format!("musyric-del-safe-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let album_dir = base.join("Artist").join("Album");
+        let keep_dir = base.join("Artist").join("Keep");
+        std::fs::create_dir_all(&album_dir).unwrap();
+        std::fs::create_dir_all(&keep_dir).unwrap();
+        std::fs::write(album_dir.join("cover.jpg"), b"jpg").unwrap();
+        std::fs::write(album_dir.join("01 - One.m4a"), b"m4a").unwrap();
+        std::fs::write(album_dir.join("01 - One.lrc"), b"lrc").unwrap();
+        std::fs::write(keep_dir.join("01 - Two.m4a"), b"m4a").unwrap();
+        std::fs::write(keep_dir.join("notes.txt"), b"keep me").unwrap();
+
+        assert!(delete_local_files_in(&base, &["../escape.m4a".into()]).is_err());
+        let res = delete_local_files_in(
+            &base,
+            &[
+                "Artist/Album/01 - One.m4a".into(),
+                "Artist/Keep/01 - Two.m4a".into(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(res.deleted, 2);
+        assert!(res.album_removed);
+        assert!(!album_dir.exists());
+        assert!(keep_dir.join("notes.txt").is_file());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

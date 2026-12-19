@@ -284,31 +284,6 @@ func (s *Service) Lyrics(ctx context.Context, userID, method, trackPath string, 
 	return out, nil
 }
 
-// DeleteTrack deletes one track (.m4a + companion .lrc) from the user's folder and database.
-func (s *Service) DeleteTrack(ctx context.Context, userID, trackPath string) (json.RawMessage, error) {
-	clean, err := CleanTrackPath(trackPath, ".m4a")
-	if err != nil {
-		return nil, err
-	}
-	out, err := s.quick(ctx, userID, "delete_track", map[string]any{"path": clean})
-	if err != nil {
-		return nil, engineFault(err)
-	}
-	return out, nil
-}
-
-// DeleteAlbum deletes every track of collectionID from the user's folder and database.
-func (s *Service) DeleteAlbum(ctx context.Context, userID string, collectionID int64) (json.RawMessage, error) {
-	if collectionID == 0 {
-		return nil, invalid("collection_id must be non-zero")
-	}
-	out, err := s.quick(ctx, userID, "delete_album", map[string]any{"collection_id": collectionID})
-	if err != nil {
-		return nil, engineFault(err)
-	}
-	return out, nil
-}
-
 // Enqueue validates and queues an album download for the user.
 func (s *Service) Enqueue(ctx context.Context, userID string, request DownloadRequest) (musyricdb.DownloadJob, error) {
 	if err := s.ready(); err != nil {
@@ -419,4 +394,80 @@ func (s *Service) OpenFile(userID, rel string) (*os.File, error) {
 		return nil, fault.New(fault.Missing, "File not found")
 	}
 	return f, nil
+}
+
+func sanitizeFolderPart(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch r {
+		case '\\', '/', ':', '*', '?', '"', '<', '>', '|':
+		default:
+			b.WriteRune(r)
+		}
+	}
+	cleaned := strings.Trim(strings.TrimSpace(b.String()), ".")
+	if cleaned == "" {
+		return "Unknown"
+	}
+	return cleaned
+}
+
+func (s *Service) checkNoActiveJob(ctx context.Context, userID string, collectionID int64, relPath string) error {
+	if s.Queries == nil {
+		return nil
+	}
+	jobs, err := s.Queries.ListJobsForUser(ctx, musyricdb.ListJobsForUserParams{UserID: userID, RowLimit: 50})
+	if err != nil {
+		return fault.DB(err)
+	}
+	var artistPart, albumPart string
+	if relPath != "" {
+		parts := strings.Split(relPath, "/")
+		if len(parts) >= 2 {
+			artistPart, albumPart = parts[0], parts[1]
+		}
+	}
+	for _, j := range jobs {
+		if j.Status != "PENDING" && j.Status != "PROCESSING" {
+			continue
+		}
+		if collectionID != 0 && j.CollectionID == collectionID {
+			return invalid("Wait for this album's download to finish before deleting it.")
+		}
+		if artistPart != "" && strings.EqualFold(sanitizeFolderPart(j.Artist), artistPart) && strings.EqualFold(sanitizeFolderPart(j.Album), albumPart) {
+			return invalid("Wait for this album's download to finish before deleting it.")
+		}
+	}
+	return nil
+}
+
+// DeleteTrack permanently removes one track (and its .lrc + empty folders) from the user's folder.
+func (s *Service) DeleteTrack(ctx context.Context, userID, trackPath string) (json.RawMessage, error) {
+	clean, err := CleanTrackPath(trackPath, ".m4a")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkNoActiveJob(ctx, userID, 0, clean); err != nil {
+		return nil, err
+	}
+	out, err := s.quick(ctx, userID, "delete_track", map[string]any{"path": clean})
+	if err != nil {
+		return nil, engineFault(err)
+	}
+	return out, nil
+}
+
+// DeleteAlbum permanently removes every track of an album owned by the caller.
+func (s *Service) DeleteAlbum(ctx context.Context, userID string, collectionID int64) (json.RawMessage, error) {
+	if collectionID == 0 {
+		return nil, invalid("That album is not in your library.")
+	}
+	if err := s.checkNoActiveJob(ctx, userID, collectionID, ""); err != nil {
+		return nil, err
+	}
+	out, err := s.quick(ctx, userID, "delete_album", map[string]any{"collection_id": collectionID})
+	if err != nil {
+		return nil, engineFault(err)
+	}
+	return out, nil
 }

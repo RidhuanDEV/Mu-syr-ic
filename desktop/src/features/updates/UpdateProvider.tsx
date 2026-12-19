@@ -267,8 +267,10 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     }
   }, [offline, version, versionCode, downloadDesktopInBackground]);
 
-  // Silent check shortly after launch and periodically in the background.
+  // Silent check shortly after launch and periodically in the background (server/mobile modes only;
+  // Windows desktop sidecar mode checks manually inside Settings via Rust updater commands).
   useEffect(() => {
+    if (!SERVER_MODE && !IS_ANDROID) return;
     if (SERVER_MODE && offline) return;
     const startupTimer = window.setTimeout(() => void checkNow(true), STARTUP_CHECK_DELAY_MS);
     const interval = window.setInterval(() => void checkNow(true), PERIODIC_CHECK_MS);

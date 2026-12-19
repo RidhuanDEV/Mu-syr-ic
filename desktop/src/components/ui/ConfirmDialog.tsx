@@ -14,6 +14,7 @@ type Props = {
   title: string;
   description: string;
   detail?: string | null;
+  error?: string | null;
   cancelLabel: string;
   actions: readonly DialogAction[];
   busy?: boolean;
@@ -29,6 +30,7 @@ export function ConfirmDialog({
   title,
   description,
   detail,
+  error,
   cancelLabel,
   actions,
   busy = false,
@@ -76,7 +78,8 @@ export function ConfirmDialog({
       <div className="ui-dialog__panel">
         <h3 id={titleId} className="ui-dialog__title">{title}</h3>
         <p id={descId} className="ui-dialog__desc">{description}</p>
-        {detail && <p className="ui-dialog__detail muted">{detail}</p>}
+        {detail && <p className="ui-dialog__detail muted num">{detail}</p>}
+        {error && <p className="error ui-dialog__error" role="alert">{error}</p>}
         <div className="ui-dialog__actions">
           <Button variant="ghost" disabled={busy} onClick={onClose}>{cancelLabel}</Button>
           {actions.map((action) => (

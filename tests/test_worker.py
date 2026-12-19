@@ -250,3 +250,45 @@ class PhoneItunesTests(unittest.TestCase):
             self.assertEqual(self.ask("albums", {"artist": "Nobody"}), {"result": []})
         self.assertGreater(get.call_count, 0)
 
+
+class DeleteWorkerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.music_dir = self.tmp / "m"
+        self.data_dir = self.tmp / "d"
+        self.music_dir.mkdir(parents=True)
+        patches = [
+            mock.patch.dict(os.environ, {"MUSYRIC_MUSIC_DIR": str(self.music_dir)}),
+            mock.patch.object(config, "DEFAULT_DATA_DIR", self.data_dir),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        db.init_db()
+
+    def ask(self, method: str, params: dict) -> dict:
+        return worker._answer(json.dumps({"method": method, "params": params}), allow_download=False)
+
+    def test_delete_track_and_album_return_relative_paths_and_refuse_escape(self) -> None:
+        album_dir = self.music_dir / "Coldplay" / "Parachutes"
+        album_dir.mkdir(parents=True)
+        t1 = album_dir / "01 - Shiver.m4a"
+        t2 = album_dir / "02 - Yellow.m4a"
+        t1.write_bytes(b"a1")
+        t2.write_bytes(b"a2")
+        db.record_download(100, "Coldplay", "Parachutes", 2, "2000", album_dir, 1, "Shiver", t1)
+        db.record_download(100, "Coldplay", "Parachutes", 2, "2000", album_dir, 2, "Yellow", t2)
+
+        bad = self.ask("delete_track", {"path": "../secret.m4a"})
+        self.assertIn("error", bad)
+
+        res1 = self.ask("delete_track", {"path": "Coldplay/Parachutes/01 - Shiver.m4a"})
+        self.assertEqual(res1["result"]["deleted_paths"], ["Coldplay/Parachutes/01 - Shiver.m4a"])
+        self.assertFalse(t1.exists())
+
+        res2 = self.ask("delete_album", {"collection_id": 100})
+        self.assertEqual(res2["result"]["deleted_paths"], ["Coldplay/Parachutes/02 - Yellow.m4a"])
+        self.assertTrue(res2["result"]["deleted_album"])
+        self.assertFalse(album_dir.exists())
+
+

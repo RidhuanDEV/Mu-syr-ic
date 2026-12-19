@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { ActionMenu, type ActionMenuAnchor, type ActionMenuItem } from "../../components/ui/ActionMenu";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog, type DialogAction } from "../../components/ui/ConfirmDialog";
 import { Icon } from "../../components/ui/Icon";
@@ -15,7 +16,7 @@ import { formatTime } from "../../lib/lrc";
 import { request, SERVER_MODE } from "../../lib/engine";
 import { usePlaylists, type LocalPlaylist } from "../../lib/playlists";
 import {
-  isDeleteAlbumResult, isDeleteTrackResult, isLibrarySnapshot, isLibraryTrack, listOf,
+  isDeleteResult, isLibrarySnapshot, isLibraryTrack, listOf,
   type HistoryEntry, type LibrarySong, type LibraryTrack,
 } from "../../lib/types";
 import { usePlayer } from "../player/PlayerProvider";
@@ -25,15 +26,12 @@ import { PlaylistPickerDialog } from "./PlaylistPickerDialog";
 
 type LibraryMode = "albums" | "songs" | "favorites" | "playlists";
 type DeleteScope = "everywhere" | "device";
-type DeleteTarget =
-  | { kind: "track"; path: string; title: string; collectionId: number }
-  | { kind: "album"; album: HistoryEntry; trackPaths: string[]; trackCount: number };
 
 let uidCounter = 0;
 const normPath = (p: string): string => p.replace(/\\/g, "/");
-const toItems = (album: HistoryEntry, tracks: LibraryTrack[]): PlayItem[] =>
+const toItems = (album: { album: string; artist: string }, tracks: readonly LibraryTrack[]): PlayItem[] =>
   tracks.map((t) => ({ ...t, uid: `${t.path}#${uidCounter++}`, album: album.album, artist: album.artist }));
-const songsToItems = (songs: LibrarySong[]): PlayItem[] =>
+const songsToItems = (songs: readonly LibrarySong[]): PlayItem[] =>
   songs.map((s) => ({ ...s, uid: `${s.path}#${uidCounter++}` }));
 
 /** Consecutive songs of the same album, with the index of the first one in the flat list. */
@@ -50,23 +48,49 @@ function groupByAlbum(songs: LibrarySong[]): { first: number; songs: LibrarySong
 /** Case- and accent-insensitive, so "beyonce" finds "Beyoncé". */
 const fold = (s: string): string => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
+type DeleteRequest =
+  | { kind: "track"; song: LibraryTrack; artist: string; album: string; collectionId: number }
+  | { kind: "album"; collectionId: number; album: string; artist: string; paths: string[]; songCount: number; fileCount: number; sizeBytes: number };
+
+type AlbumChangeInfo = {
+  collectionId?: number;
+  deletedCount?: number;
+  deletedAlbum?: boolean;
+};
+
+type MenuState = {
+  targetKey: string;
+  anchor: ActionMenuAnchor;
+  ariaLabel: string;
+  items: ActionMenuItem[];
+};
+
 function AlbumTracks({
-  album, refreshKey, activeDownload, deletingPaths, onBack, onPlayed, onDeleteTrack, onDeleteAlbum, onPickPlaylist,
+  album,
+  refreshKey,
+  deleteDisabled,
+  deleteReason,
+  openMenuKey,
+  onBack,
+  onPlayed,
+  onToggleTrackMenu,
+  onContextTrackMenu,
+  onRequestDeleteAlbum,
 }: {
   album: HistoryEntry;
   refreshKey: number;
-  activeDownload: boolean;
-  deletingPaths: ReadonlySet<string>;
+  deleteDisabled: boolean;
+  deleteReason?: string;
+  openMenuKey: string | null;
   onBack: () => void;
   onPlayed: () => void;
-  onDeleteTrack: (track: LibraryTrack) => void;
-  onDeleteAlbum: (tracks: LibraryTrack[]) => void;
-  onPickPlaylist: (track: { path: string; title: string }) => void;
+  onToggleTrackMenu: (e: MouseEvent<HTMLButtonElement>, targetKey: string, song: LibraryTrack) => void;
+  onContextTrackMenu: (e: MouseEvent<HTMLElement>, targetKey: string, song: LibraryTrack) => void;
+  onRequestDeleteAlbum: (tracks: LibraryTrack[]) => void;
 }) {
   const { t, engine } = useI18n();
   const player = usePlayer();
   const notify = useToast();
-  const { isFavorite, toggleFavorite } = usePlaylists();
   const { addToQueue, playNext } = useQueueActions();
   const [tracks, setTracks] = useState<Load<LibraryTrack[]>>({ state: "loading" });
   const showFolder = (folder: string) =>
@@ -117,10 +141,12 @@ function AlbumTracks({
           {album.folder_path && (
             <Button variant="ghost" onClick={() => album.folder_path && showFolder(album.folder_path)}>{t("lib.showFolder")}</Button>
           )}
-          <Button variant="ghost" disabled={list.length === 0 || activeDownload} onClick={() => onDeleteAlbum(list)}
-            title={activeDownload ? t("lib.deleteBusy") : undefined}>
-            <Icon name="trash" size={18} /> {t("lib.deleteAlbum")}
-          </Button>
+          <span className="lib-album__delete">
+            <Button variant="danger" disabled={list.length === 0 || deleteDisabled} title={deleteReason}
+              onClick={() => onRequestDeleteAlbum(list)}>
+              <Icon name="trash" size={18} /> {t("lib.deleteAlbum")}
+            </Button>
+          </span>
         </div>
       </div>
       {tracks.state === "loading" && <p className="muted pad">{t("lib.loadingSongs")}</p>}
@@ -130,11 +156,17 @@ function AlbumTracks({
         <ol className="lib-tracks">
           {list.map((x, i) => {
             const playingThis = player.current?.path === x.path;
-            const deletingThis = deletingPaths.has(x.path);
-            const fav = isFavorite(x.path);
+            const targetKey = `detail-track:${x.path}`;
+            const menuOpen = openMenuKey === targetKey;
             const number = multiDisc ? `${x.disc}-${String(x.track).padStart(2, "0")}` : String(x.track).padStart(2, "0");
             return (
-              <li key={x.path} className="lib-track" data-playing={playingThis || undefined} data-deleting={deletingThis || undefined}>
+              <li
+                key={x.path}
+                className="lib-track"
+                data-playing={playingThis || undefined}
+                data-menu-open={menuOpen || undefined}
+                onContextMenu={(e) => onContextTrackMenu(e, targetKey, x)}
+              >
                 <Button variant="row" aria-current={playingThis || undefined} aria-label={t("lib.playTrack", { title: x.title })}
                   onClick={() => play(i)}>
                   <span className="track__no num">
@@ -146,15 +178,13 @@ function AlbumTracks({
                   {x.has_lyrics && <span className="muted lib-track__tag">{t("lib.lyrics")}</span>}
                 </Button>
                 <span className="lib-track__actions">
-                  <IconButton icon={fav ? "heartFilled" : "heart"} pressed={fav}
-                    label={t(fav ? "pl.unfavTrack" : "pl.favTrack", { title: x.title })}
-                    onClick={() => toggleFavorite(x.path)} />
-                  <IconButton icon="playlist" label={t("pl.addTrack", { title: x.title })}
-                    onClick={() => onPickPlaylist({ path: x.path, title: x.title })} />
-                  <IconButton icon="playNext" label={t("lib.playNextTrack", { title: x.title })} onClick={() => playNext(toItems(album, [x]))} />
-                  <IconButton icon="plus" label={t("lib.addTrack", { title: x.title })} onClick={() => addToQueue(toItems(album, [x]))} />
-                  <IconButton icon="trash" label={t("lib.deleteTrack", { title: x.title })} disabled={activeDownload || deletingThis}
-                    onClick={() => onDeleteTrack(x)} />
+                  <IconButton
+                    icon="moreVertical"
+                    label={t("lib.moreTrack", { title: x.title })}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpen}
+                    onClick={(e) => onToggleTrackMenu(e, targetKey, x)}
+                  />
                 </span>
               </li>
             );
@@ -177,13 +207,19 @@ const initialMode = (): LibraryMode => {
 };
 
 export function LibraryView({
-  refreshKey, onPlayed, onLibraryChanged, onStorageMeasured, activeCollectionIds, backRef, offline = false,
+  refreshKey,
+  onPlayed,
+  onLibraryChanged,
+  onStorageMeasured,
+  activeAlbumIds,
+  backRef,
+  offline = false,
 }: {
   refreshKey: number;
   onPlayed: () => void;
-  onLibraryChanged?: () => void;
+  onLibraryChanged?: (info?: AlbumChangeInfo) => void;
   onStorageMeasured?: (usage: { bytes: number; songs: number }) => void;
-  activeCollectionIds?: ReadonlySet<number>;
+  activeAlbumIds?: ReadonlySet<number>;
   backRef?: { current: (() => boolean) | null };
   offline?: boolean;
 }) {
@@ -194,6 +230,7 @@ export function LibraryView({
   const { addToQueue, playNext } = useQueueActions();
   const [mode, setModeState] = useState<LibraryMode>(initialMode);
   const setMode = (next: LibraryMode) => {
+    setMenu(null);
     setModeState(next);
     setOpenPlaylistId(null);
     try {
@@ -210,12 +247,18 @@ export function LibraryView({
   const [deletePlaylistTarget, setDeletePlaylistTarget] = useState<LocalPlaylist | null>(null);
   const [pickerTrack, setPickerTrack] = useState<{ path: string; title: string } | null>(null);
   const [query, setQuery] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState<DeleteTarget | null>(null);
+  const [localRefresh, setLocalRefresh] = useState(0);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DeleteRequest | null>(null);
   const [deletingScope, setDeletingScope] = useState<DeleteScope | null>(null);
-  const [deletingPaths, setDeletingPaths] = useState<ReadonlySet<string>>(new Set());
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   if (backRef) {
     backRef.current = () => {
+      if (menu) {
+        setMenu(null);
+        return true;
+      }
       if (pickerTrack) {
         setPickerTrack(null);
         return true;
@@ -224,8 +267,8 @@ export function LibraryView({
         setDeletePlaylistTarget(null);
         return true;
       }
-      if (confirmDelete) {
-        if (!deletingScope) setConfirmDelete(null);
+      if (pendingDelete) {
+        if (deletingScope === null) setPendingDelete(null);
         return true;
       }
       if (openPlaylistId) {
@@ -255,128 +298,6 @@ export function LibraryView({
 
   useEffect(() => { void load(); }, [load, refreshKey]);
 
-  const executeDelete = useCallback(async (target: DeleteTarget, scope: DeleteScope) => {
-    const paths = target.kind === "track" ? [target.path] : target.trackPaths;
-    setDeletingScope(scope);
-    setDeletingPaths(new Set(paths));
-    try {
-      await player.releasePaths(paths);
-      if (target.kind === "track") {
-        const res = await request(
-          "delete_track",
-          { path: target.path, collection_id: target.collectionId, scope },
-          isDeleteTrackResult,
-        );
-        const freed = formatBytes(res.freed_bytes);
-        notify({
-          message: scope === "device" && SERVER_MODE
-            ? t("lib.deletedTrackDevice", { title: target.title, size: freed })
-            : t("lib.deletedTrack", { title: target.title, size: freed }),
-          tone: "success",
-          key: "delete",
-        });
-        if (res.album_removed && open?.collection_id === target.collectionId) {
-          setOpen(null);
-        }
-      } else {
-        const res = await request(
-          "delete_album",
-          { collection_id: target.album.collection_id, scope },
-          isDeleteAlbumResult,
-        );
-        const freed = formatBytes(res.freed_bytes);
-        notify({
-          message: scope === "device" && SERVER_MODE
-            ? t("lib.deletedAlbumDevice", { album: target.album.album, n: res.deleted_tracks, size: freed })
-            : t("lib.deletedAlbum", { album: target.album.album, n: res.deleted_tracks, size: freed }),
-          tone: "success",
-          key: "delete",
-        });
-        if (res.album_removed && open?.collection_id === target.album.collection_id) {
-          setOpen(null);
-        }
-      }
-      plStore.prunePaths(paths);
-      setConfirmDelete(null);
-      await load();
-      onLibraryChanged?.();
-    } catch (err) {
-      notify({ message: engine(errorText(err)), tone: "error", key: "delete" });
-    } finally {
-      setDeletingScope(null);
-      setDeletingPaths(new Set());
-    }
-  }, [player, notify, t, engine, open, load, onLibraryChanged, plStore]);
-
-  const deleteDialogActions: DialogAction[] = useMemo(() => {
-    if (!confirmDelete) return [];
-    const showDualScope = SERVER_MODE && !offline;
-    if (showDualScope) {
-      return [
-        {
-          label: t("lib.deleteDeviceOnly"),
-          variant: "secondary",
-          busy: deletingScope === "device",
-          onClick: () => void executeDelete(confirmDelete, "device"),
-        },
-        {
-          label: t("lib.deleteEverywhere"),
-          variant: "danger",
-          busy: deletingScope === "everywhere",
-          onClick: () => void executeDelete(confirmDelete, "everywhere"),
-        },
-      ];
-    }
-    const scope: DeleteScope = SERVER_MODE ? "device" : "everywhere";
-    return [
-      {
-        label: confirmDelete.kind === "album" ? t("lib.deleteAlbumConfirm") : t("lib.deleteConfirm"),
-        variant: "danger",
-        busy: deletingScope !== null,
-        onClick: () => void executeDelete(confirmDelete, scope),
-      },
-    ];
-  }, [confirmDelete, offline, deletingScope, executeDelete, t]);
-
-  const deleteDialog = (
-    <>
-      <ConfirmDialog
-        open={confirmDelete !== null}
-        title={confirmDelete?.kind === "album" ? t("lib.deleteAlbumTitle") : t("lib.deleteTrackTitle")}
-        description={confirmDelete === null
-          ? ""
-          : confirmDelete.kind === "album"
-            ? t("lib.deleteAlbumDesc", { album: confirmDelete.album.album, n: confirmDelete.trackCount })
-            : t("lib.deleteTrackDesc", { title: confirmDelete.title })}
-        detail={SERVER_MODE
-          ? (offline ? t("lib.deleteOfflineHint") : t("lib.deleteScopeHint"))
-          : t("lib.deleteDiskHint")}
-        cancelLabel={t("track.cancel")}
-        actions={deleteDialogActions}
-        busy={deletingScope !== null}
-        onClose={() => setConfirmDelete(null)}
-      />
-      <ConfirmDialog
-        open={deletePlaylistTarget !== null}
-        title={t("pl.deleteTitle")}
-        description={deletePlaylistTarget ? t("pl.deleteDesc", { name: deletePlaylistTarget.name }) : ""}
-        detail={t("pl.deleteHint")}
-        cancelLabel={t("track.cancel")}
-        actions={deletePlaylistTarget ? [{
-          label: t("pl.deleteConfirm"),
-          variant: "danger",
-          onClick: () => {
-            plStore.deletePlaylist(deletePlaylistTarget.id);
-            if (openPlaylistId === deletePlaylistTarget.id) setOpenPlaylistId(null);
-            setDeletePlaylistTarget(null);
-          },
-        }] : []}
-        onClose={() => setDeletePlaylistTarget(null)}
-      />
-      <PlaylistPickerDialog track={pickerTrack} onClose={() => setPickerTrack(null)} />
-    </>
-  );
-
   const all = history.state === "ok" ? history.data : [];
   const allSongs = songs.state === "ok" ? songs.data : [];
   const totalBytes = useMemo(() => allSongs.reduce((acc, s) => acc + (s.size_bytes ?? 0), 0), [allSongs]);
@@ -392,7 +313,20 @@ export function LibraryView({
     }
     return map;
   }, [allSongs]);
-
+  const songsByAlbum = useMemo(() => {
+    const map = new Map<number, LibrarySong[]>();
+    for (const s of allSongs) {
+      const list = map.get(s.collection_id);
+      if (list) list.push(s);
+      else map.set(s.collection_id, [s]);
+    }
+    return map;
+  }, [allSongs]);
+  const albumEntryById = useMemo(() => {
+    const map = new Map<number, HistoryEntry>();
+    for (const entry of all) map.set(entry.collection_id, entry);
+    return map;
+  }, [all]);
   const shown = useMemo(() => {
     const q = fold(query.trim());
     return q ? all.filter((h) => fold(`${h.album} ${h.artist}`).includes(q)) : all;
@@ -423,6 +357,313 @@ export function LibraryView({
     return out;
   }, [activePlaylist, songByNormPath]);
 
+  const showFolder = useCallback(
+    (folder: string) => void revealItemInDir(folder).catch(() => notify({ message: t("toast.folderFailed"), tone: "error", key: "folder" })),
+    [notify, t],
+  );
+
+  const openAlbumDelete = useCallback((collectionId: number, albumName: string, artist: string, tracks: readonly LibraryTrack[]) => {
+    const fullAlbumSongs = songsByAlbum.get(collectionId) ?? [];
+    const source = fullAlbumSongs.length >= tracks.length ? fullAlbumSongs : tracks;
+    const sizeBytes = source.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0);
+    const hasCover = source.some((item) => item.cover !== null);
+    const fileCount = source.reduce((sum, item) => sum + 1 + (item.has_lyrics ? 1 : 0), 0) + (hasCover ? 1 : 0);
+    setDeleteError(null);
+    setPendingDelete({
+      kind: "album",
+      collectionId,
+      album: albumName,
+      artist,
+      paths: source.map((item) => item.path),
+      songCount: source.length,
+      fileCount,
+      sizeBytes,
+    });
+  }, [songsByAlbum]);
+
+  const deleteBlocked = (albumBusy: boolean): boolean => (!SERVER_MODE && offline) || albumBusy;
+  const deleteBlockReason = (albumBusy: boolean): string | undefined =>
+    !SERVER_MODE && offline
+      ? t("lib.deleteDisabledOffline")
+      : albumBusy
+        ? t("lib.deleteDisabledBusy")
+        : undefined;
+
+  const buildTrackItems = (
+    song: LibraryTrack,
+    artist: string,
+    albumName: string,
+    collectionId: number,
+    albumBusy: boolean,
+    playlistId?: string,
+  ): ActionMenuItem[] => {
+    const disabled = deleteBlocked(albumBusy);
+    const disabledReason = deleteBlockReason(albumBusy);
+    const playItem = toItems({ album: albumName, artist }, [song]);
+    const fav = plStore.isFavorite(song.path);
+    const items: ActionMenuItem[] = [
+      { id: "playNext", label: t("lib.menuPlayNext"), icon: "playNext", onSelect: () => playNext(playItem) },
+      { id: "addQueue", label: t("lib.menuAddQueue"), icon: "plus", onSelect: () => addToQueue(playItem) },
+      {
+        id: "favorite",
+        label: t(fav ? "pl.unfavTrack" : "pl.favTrack", { title: song.title }),
+        icon: fav ? "heartFilled" : "heart",
+        onSelect: () => plStore.toggleFavorite(song.path),
+      },
+      {
+        id: "playlist",
+        label: t("pl.addTrack", { title: song.title }),
+        icon: "playlist",
+        onSelect: () => setPickerTrack({ path: song.path, title: song.title }),
+      },
+    ];
+    if (playlistId) {
+      items.push({
+        id: "removeFromPlaylist",
+        label: t("pl.removeTrack", { title: song.title }),
+        icon: "close",
+        separatorBefore: true,
+        onSelect: () => plStore.removeTrackFromPlaylist(playlistId, song.path),
+      });
+    } else {
+      items.push({
+        id: "delete",
+        label: t("lib.menuDeleteTrack"),
+        icon: "trash",
+        tone: "danger",
+        disabled,
+        title: disabledReason,
+        separatorBefore: true,
+        onSelect: () => {
+          setDeleteError(null);
+          setPendingDelete({ kind: "track", song, artist, album: albumName, collectionId });
+        },
+      });
+    }
+    return items;
+  };
+
+  const buildAlbumItems = (
+    collectionId: number,
+    albumName: string,
+    artist: string,
+    albumTracks: readonly LibraryTrack[],
+    folderPath: string | null | undefined,
+    albumBusy: boolean,
+  ): ActionMenuItem[] => {
+    const disabled = albumTracks.length === 0 || deleteBlocked(albumBusy);
+    const disabledReason = deleteBlockReason(albumBusy);
+    const items = toItems({ album: albumName, artist }, albumTracks);
+    const entries: ActionMenuItem[] = [
+      {
+        id: "playAlbum",
+        label: t("lib.menuPlayAlbum"),
+        icon: "play",
+        disabled: items.length === 0,
+        onSelect: () => { player.playList(items, 0); onPlayed(); },
+      },
+      {
+        id: "playNext",
+        label: t("lib.menuPlayNext"),
+        icon: "playNext",
+        disabled: items.length === 0,
+        onSelect: () => playNext(items),
+      },
+      {
+        id: "addQueue",
+        label: t("lib.menuAddQueue"),
+        icon: "plus",
+        disabled: items.length === 0,
+        onSelect: () => addToQueue(items),
+      },
+    ];
+    if (folderPath) {
+      entries.push({
+        id: "showFolder",
+        label: t("lib.menuShowFolder"),
+        icon: "folder",
+        onSelect: () => showFolder(folderPath),
+      });
+    }
+    entries.push({
+      id: "deleteAlbum",
+      label: t("lib.menuDeleteAlbum"),
+      icon: "trash",
+      tone: "danger",
+      disabled,
+      title: disabledReason,
+      separatorBefore: true,
+      onSelect: () => openAlbumDelete(collectionId, albumName, artist, albumTracks),
+    });
+    return entries;
+  };
+
+  const toggleButtonMenu = (e: MouseEvent<HTMLButtonElement>, targetKey: string, ariaLabel: string, items: ActionMenuItem[]) => {
+    e.stopPropagation();
+    if (menu?.targetKey === targetKey) {
+      setMenu(null);
+      return;
+    }
+    setMenu({
+      targetKey,
+      anchor: { kind: "element", rect: e.currentTarget.getBoundingClientRect(), el: e.currentTarget },
+      ariaLabel,
+      items,
+    });
+  };
+
+  const openContextMenu = (e: MouseEvent<HTMLElement>, targetKey: string, ariaLabel: string, items: ActionMenuItem[]) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({
+      targetKey,
+      anchor: { kind: "point", x: e.clientX, y: e.clientY },
+      ariaLabel,
+      items,
+    });
+  };
+
+  const executeDelete = useCallback(async (req: DeleteRequest, scope: DeleteScope) => {
+    if (deletingScope !== null) return;
+    const targetPaths = req.kind === "track" ? [req.song.path] : req.paths;
+    setDeletingScope(scope);
+    setDeleteError(null);
+    const lockState = await player.releaseForDelete(targetPaths);
+    try {
+      const res = req.kind === "track"
+        ? await request("delete_track", { path: req.song.path, collection_id: req.collectionId, scope }, isDeleteResult)
+        : await request("delete_album", { collection_id: req.collectionId, scope }, isDeleteResult);
+      const removed = res.deleted_paths.length > 0 ? res.deleted_paths : targetPaths;
+      player.commitDeletedPaths(removed);
+      plStore.prunePaths(removed);
+      setPendingDelete(null);
+      if (res.deleted_album && open?.collection_id === req.collectionId) {
+        setOpen(null);
+      }
+      setLocalRefresh((n) => n + 1);
+      await load();
+      onLibraryChanged?.({
+        collectionId: res.collection_id,
+        deletedCount: removed.length,
+        deletedAlbum: res.deleted_album,
+      });
+      if (req.kind === "track") {
+        const freed = formatBytes(res.freed_bytes || (req.song.size_bytes ?? 0));
+        notify({
+          message: scope === "device" && SERVER_MODE
+            ? t("lib.deletedTrackDevice", { title: req.song.title, size: freed })
+            : t("lib.deleteTrackDone", { title: req.song.title, size: freed }),
+          tone: "info",
+          key: "delete",
+        });
+      } else {
+        const freed = formatBytes(res.freed_bytes || req.sizeBytes);
+        notify({
+          message: scope === "device" && SERVER_MODE
+            ? t("lib.deletedAlbumDevice", { album: req.album, n: req.songCount, size: freed })
+            : t("lib.deleteAlbumDone", { album: req.album, n: req.songCount, size: freed }),
+          tone: "info",
+          key: "delete",
+        });
+      }
+    } catch (err) {
+      player.restoreAfterDeleteFailed(lockState);
+      setDeleteError(engine(errorText(err)));
+    } finally {
+      setDeletingScope(null);
+    }
+  }, [deletingScope, player, plStore, open, load, onLibraryChanged, notify, t, engine]);
+
+  const deleteDialogActions: DialogAction[] = useMemo(() => {
+    if (!pendingDelete) return [];
+    const showDualScope = SERVER_MODE && !offline;
+    if (showDualScope) {
+      return [
+        {
+          label: t("lib.deleteDeviceOnly"),
+          variant: "secondary",
+          busy: deletingScope === "device",
+          onClick: () => void executeDelete(pendingDelete, "device"),
+        },
+        {
+          label: t("lib.deleteEverywhere"),
+          variant: "danger",
+          busy: deletingScope === "everywhere",
+          onClick: () => void executeDelete(pendingDelete, "everywhere"),
+        },
+      ];
+    }
+    const scope: DeleteScope = SERVER_MODE ? "device" : "everywhere";
+    return [
+      {
+        label: t("lib.confirmDeleteAction"),
+        variant: "danger",
+        busy: deletingScope !== null,
+        onClick: () => void executeDelete(pendingDelete, scope),
+      },
+    ];
+  }, [pendingDelete, offline, deletingScope, executeDelete, t]);
+
+  const actionMenu = (
+    <ActionMenu
+      open={menu !== null}
+      anchor={menu?.anchor ?? null}
+      ariaLabel={menu?.ariaLabel ?? ""}
+      items={menu?.items ?? []}
+      onClose={() => setMenu(null)}
+    />
+  );
+
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={pendingDelete ? t(pendingDelete.kind === "track" ? "lib.confirmDeleteTrackTitle" : "lib.confirmDeleteAlbumTitle") : ""}
+        description={pendingDelete === null
+          ? ""
+          : pendingDelete.kind === "track"
+            ? t("lib.confirmDeleteTrackBody", { title: pendingDelete.song.title, artist: pendingDelete.artist })
+            : t("lib.confirmDeleteAlbumBody", { album: pendingDelete.album, artist: pendingDelete.artist })}
+        detail={pendingDelete === null
+          ? undefined
+          : SERVER_MODE
+            ? (offline ? t("lib.deleteOfflineHint") : t("lib.deleteScopeHint"))
+            : pendingDelete.kind === "track"
+              ? t("lib.confirmDeleteDetail", {
+                n: pendingDelete.song.has_lyrics ? 2 : 1,
+                size: formatBytes(pendingDelete.song.size_bytes ?? 0),
+              })
+              : t("lib.confirmDeleteDetail", {
+                n: pendingDelete.fileCount,
+                size: formatBytes(pendingDelete.sizeBytes),
+              })}
+        error={deleteError}
+        cancelLabel={t("lib.confirmCancel")}
+        actions={deleteDialogActions}
+        busy={deletingScope !== null}
+        onClose={() => { if (deletingScope === null) setPendingDelete(null); }}
+      />
+      <ConfirmDialog
+        open={deletePlaylistTarget !== null}
+        title={t("pl.deleteTitle")}
+        description={deletePlaylistTarget ? t("pl.deleteDesc", { name: deletePlaylistTarget.name }) : ""}
+        detail={t("pl.deleteHint")}
+        cancelLabel={t("track.cancel")}
+        actions={deletePlaylistTarget ? [{
+          label: t("pl.deleteConfirm"),
+          variant: "danger",
+          onClick: () => {
+            plStore.deletePlaylist(deletePlaylistTarget.id);
+            if (openPlaylistId === deletePlaylistTarget.id) setOpenPlaylistId(null);
+            setDeletePlaylistTarget(null);
+          },
+        }] : []}
+        onClose={() => setDeletePlaylistTarget(null)}
+      />
+      <PlaylistPickerDialog track={pickerTrack} onClose={() => setPickerTrack(null)} />
+    </>
+  );
+
   const playTarget = mode === "songs"
     ? shownSongs
     : mode === "favorites"
@@ -430,7 +671,6 @@ export function LibraryView({
       : mode === "playlists" && activePlaylist
         ? activePlaylistSongs
         : allSongs;
-
   const playAll = () => {
     if (playTarget.length === 0) return;
     player.playList(songsToItems(playTarget), 0);
@@ -452,30 +692,25 @@ export function LibraryView({
   }
 
   if (open) {
+    const busy = activeAlbumIds?.has(open.collection_id) ?? false;
     return (
       <main className="library">
         <AlbumTracks
           album={open}
-          refreshKey={refreshKey}
-          activeDownload={activeCollectionIds?.has(open.collection_id) ?? false}
-          deletingPaths={deletingPaths}
-          onBack={() => setOpen(null)}
+          refreshKey={refreshKey + localRefresh}
+          deleteDisabled={deleteBlocked(busy)}
+          deleteReason={deleteBlockReason(busy)}
+          openMenuKey={menu?.targetKey ?? null}
+          onBack={() => { setMenu(null); setOpen(null); }}
           onPlayed={onPlayed}
-          onPickPlaylist={setPickerTrack}
-          onDeleteTrack={(track) => setConfirmDelete({
-            kind: "track",
-            path: track.path,
-            title: track.title,
-            collectionId: open.collection_id,
-          })}
-          onDeleteAlbum={(tracks) => setConfirmDelete({
-            kind: "album",
-            album: open,
-            trackPaths: tracks.map((x) => x.path),
-            trackCount: tracks.length,
-          })}
+          onToggleTrackMenu={(e, key, song) =>
+            toggleButtonMenu(e, key, t("lib.moreTrack", { title: song.title }), buildTrackItems(song, open.artist, open.album, open.collection_id, busy))}
+          onContextTrackMenu={(e, key, song) =>
+            openContextMenu(e, key, t("lib.moreTrack", { title: song.title }), buildTrackItems(song, open.artist, open.album, open.collection_id, busy))}
+          onRequestDeleteAlbum={(tracks) => openAlbumDelete(open.collection_id, open.album, open.artist, tracks)}
         />
-        {deleteDialog}
+        {actionMenu}
+        {dialogs}
       </main>
     );
   }
@@ -483,14 +718,21 @@ export function LibraryView({
   const hasContent = all.length > 0 || allSongs.length > 0;
   const renderFlatSongRow = (s: LibrarySong, list: LibrarySong[], idx: number, playlistId?: string) => {
     const playingThis = player.current?.path === s.path;
-    const deletingThis = deletingPaths.has(s.path);
-    const busyAlbum = activeCollectionIds?.has(s.collection_id) ?? false;
-    const fav = plStore.isFavorite(s.path);
+    const busyAlbum = activeAlbumIds?.has(s.collection_id) ?? false;
+    const targetKey = `${playlistId ?? "fav"}:${s.path}`;
+    const menuOpen = menu?.targetKey === targetKey;
+    const trackLabel = t("lib.moreTrack", { title: s.title });
+    const getTrackItems = () => buildTrackItems(s, s.artist, s.album, s.collection_id, busyAlbum, playlistId);
     return (
-      <li key={`${playlistId ?? "song"}-${s.path}`} className="lib-track lib-row"
-        data-playing={playingThis || undefined} data-deleting={deletingThis || undefined}>
+      <li
+        key={`${playlistId ?? "song"}-${s.path}`}
+        className="lib-track lib-row"
+        data-playing={playingThis || undefined}
+        data-menu-open={menuOpen || undefined}
+        onContextMenu={(e) => openContextMenu(e, targetKey, trackLabel, getTrackItems())}
+      >
         <Button variant="row" aria-current={playingThis || undefined} aria-label={t("lib.playTrack", { title: s.title })}
-          onClick={() => { player.playList(songsToItems(list), idx); onPlayed(); }}>
+          onClick={() => { setMenu(null); player.playList(songsToItems(list), idx); onPlayed(); }}>
           <span className="track__no num">
             {playingThis && player.playing
               ? <span className="eq" role="img" aria-label={t("lib.playing")}><span /><span /><span /></span>
@@ -502,20 +744,13 @@ export function LibraryView({
           <span className="num lib-row__time">{s.duration ? formatTime(s.duration) : ""}</span>
         </Button>
         <span className="lib-track__actions">
-          <IconButton icon={fav ? "heartFilled" : "heart"} pressed={fav}
-            label={t(fav ? "pl.unfavTrack" : "pl.favTrack", { title: s.title })}
-            onClick={() => plStore.toggleFavorite(s.path)} />
-          <IconButton icon="playlist" label={t("pl.addTrack", { title: s.title })}
-            onClick={() => setPickerTrack({ path: s.path, title: s.title })} />
-          <IconButton icon="playNext" label={t("lib.playNextTrack", { title: s.title })} onClick={() => playNext(songsToItems([s]))} />
-          <IconButton icon="plus" label={t("lib.addTrack", { title: s.title })} onClick={() => addToQueue(songsToItems([s]))} />
-          {playlistId ? (
-            <IconButton icon="close" label={t("pl.removeTrack", { title: s.title })}
-              onClick={() => plStore.removeTrackFromPlaylist(playlistId, s.path)} />
-          ) : (
-            <IconButton icon="trash" label={t("lib.deleteTrack", { title: s.title })} disabled={busyAlbum || deletingThis}
-              onClick={() => setConfirmDelete({ kind: "track", path: s.path, title: s.title, collectionId: s.collection_id })} />
-          )}
+          <IconButton
+            icon="moreVertical"
+            label={trackLabel}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={(e) => toggleButtonMenu(e, targetKey, trackLabel, getTrackItems())}
+          />
         </span>
       </li>
     );
@@ -599,9 +834,20 @@ export function LibraryView({
             <ul className="lib-list">
               {shown.map((h) => {
                 const thumbCover = coverByAlbum.get(h.collection_id);
+                const albumSongs = songsByAlbum.get(h.collection_id) ?? [];
+                const albumBusy = activeAlbumIds?.has(h.collection_id) ?? false;
+                const targetKey = `album:${h.collection_id}`;
+                const menuOpen = menu?.targetKey === targetKey;
+                const albumLabel = t("lib.moreAlbum", { album: h.album });
+                const getItems = () => buildAlbumItems(h.collection_id, h.album, h.artist, albumSongs, h.folder_path, albumBusy);
                 return (
-                  <li key={h.collection_id}>
-                    <Button variant="row" onClick={() => setOpen(h)}>
+                  <li
+                    key={h.collection_id}
+                    className="lib-album-row"
+                    data-menu-open={menuOpen || undefined}
+                    onContextMenu={(e) => openContextMenu(e, targetKey, albumLabel, getItems())}
+                  >
+                    <Button variant="row" onClick={() => { setMenu(null); setOpen(h); }}>
                       {thumbCover ? (
                         <img className="lib-album-thumb" src={convertFileSrc(thumbCover)} alt="" width={48} height={48} loading="lazy" />
                       ) : (
@@ -614,6 +860,15 @@ export function LibraryView({
                       <span className="badge badge--partial num">{h.downloaded_tracks}/{h.track_count ?? "?"}</span>
                       <span className="row-chevron" aria-hidden="true"><Icon name="chevronRight" size={18} /></span>
                     </Button>
+                    <span className="lib-track__actions">
+                      <IconButton
+                        icon="moreVertical"
+                        label={albumLabel}
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                        onClick={(e) => toggleButtonMenu(e, targetKey, albumLabel, getItems())}
+                      />
+                    </span>
                   </li>
                 );
               })}
@@ -634,57 +889,86 @@ export function LibraryView({
           )}
           {shownSongs.length > 0 && (
             <div className="lib-groups">
-              {groupByAlbum(shownSongs).map((g) => (
-                <section key={`${g.first}-${g.songs[0].collection_id}`} className="lib-group" aria-label={g.songs[0].album}>
-                  <header className="lib-group__head">
-                    {g.songs[0].cover ? (
-                      <img className="lib-group__cover" src={convertFileSrc(g.songs[0].cover)} alt="" width={44} height={44} loading="lazy" />
-                    ) : (
-                      <span className="lib-group__cover lib-song__cover--empty" aria-hidden="true"><Icon name="note" size={18} /></span>
-                    )}
-                    <span className="lib-group__text">
-                      <span className="lib-group__album">{g.songs[0].album}{g.songs[0].year ? ` (${g.songs[0].year})` : ""}</span>
-                      <span className="muted lib-group__artist">{g.songs[0].artist}</span>
-                    </span>
-                  </header>
-                  <ol className="lib-tracks">
-                    {g.songs.map((s, k) => {
-                      const i = g.first + k;
-                      const playingThis = player.current?.path === s.path;
-                      const deletingThis = deletingPaths.has(s.path);
-                      const busyAlbum = activeCollectionIds?.has(s.collection_id) ?? false;
-                      const fav = plStore.isFavorite(s.path);
-                      return (
-                        <li key={s.path} className="lib-track lib-row" data-playing={playingThis || undefined} data-deleting={deletingThis || undefined}>
-                          <Button variant="row" aria-current={playingThis || undefined} aria-label={t("lib.playTrack", { title: s.title })}
-                            onClick={() => { player.playList(songsToItems(shownSongs), i); onPlayed(); }}>
-                            <span className="track__no num">
-                              {playingThis && player.playing
-                                ? <span className="eq" role="img" aria-label={t("lib.playing")}><span /><span /><span /></span>
-                                : s.track}
+              {groupByAlbum(shownSongs).map((g) => {
+                const head = g.songs[0];
+                const groupBusy = activeAlbumIds?.has(head.collection_id) ?? false;
+                const fullAlbumSongs = songsByAlbum.get(head.collection_id) ?? g.songs;
+                const folderPath = albumEntryById.get(head.collection_id)?.folder_path;
+                const groupKey = `group:${g.first}-${head.collection_id}`;
+                const groupMenuOpen = menu?.targetKey === groupKey;
+                const groupLabel = t("lib.moreAlbum", { album: head.album });
+                const getGroupItems = () =>
+                  buildAlbumItems(head.collection_id, head.album, head.artist, fullAlbumSongs, folderPath, groupBusy);
+                return (
+                  <section key={`${g.first}-${head.collection_id}`} className="lib-group" aria-label={head.album}>
+                    <header
+                      className="lib-group__head"
+                      data-menu-open={groupMenuOpen || undefined}
+                      onContextMenu={(e) => openContextMenu(e, groupKey, groupLabel, getGroupItems())}
+                    >
+                      {head.cover ? (
+                        <img className="lib-group__cover" src={convertFileSrc(head.cover)} alt="" width={44} height={44} loading="lazy" />
+                      ) : (
+                        <span className="lib-group__cover lib-song__cover--empty" aria-hidden="true"><Icon name="note" size={18} /></span>
+                      )}
+                      <span className="lib-group__text">
+                        <span className="lib-group__album">{head.album}{head.year ? ` (${head.year})` : ""}</span>
+                        <span className="muted lib-group__artist">{head.artist}</span>
+                      </span>
+                      <span className="lib-track__actions">
+                        <IconButton
+                          icon="moreVertical"
+                          label={groupLabel}
+                          aria-haspopup="menu"
+                          aria-expanded={groupMenuOpen}
+                          onClick={(e) => toggleButtonMenu(e, groupKey, groupLabel, getGroupItems())}
+                        />
+                      </span>
+                    </header>
+                    <ol className="lib-tracks">
+                      {g.songs.map((s, k) => {
+                        const i = g.first + k;
+                        const playingThis = player.current?.path === s.path;
+                        const targetKey = `song:${s.path}`;
+                        const menuOpen = menu?.targetKey === targetKey;
+                        const trackLabel = t("lib.moreTrack", { title: s.title });
+                        const getTrackItems = () => buildTrackItems(s, s.artist, s.album, s.collection_id, groupBusy);
+                        return (
+                          <li
+                            key={s.path}
+                            className="lib-track lib-row"
+                            data-playing={playingThis || undefined}
+                            data-menu-open={menuOpen || undefined}
+                            onContextMenu={(e) => openContextMenu(e, targetKey, trackLabel, getTrackItems())}
+                          >
+                            <Button variant="row" aria-current={playingThis || undefined} aria-label={t("lib.playTrack", { title: s.title })}
+                              onClick={() => { setMenu(null); player.playList(songsToItems(shownSongs), i); onPlayed(); }}>
+                              <span className="track__no num">
+                                {playingThis && player.playing
+                                  ? <span className="eq" role="img" aria-label={t("lib.playing")}><span /><span /><span /></span>
+                                  : s.track}
+                              </span>
+                              <span className="lib-row__artist">{s.artist}</span>
+                              <span className="lib-track__title">{s.title}</span>
+                              {s.has_lyrics && <span className="muted lib-track__tag">{t("lib.lyrics")}</span>}
+                              <span className="num lib-row__time">{s.duration ? formatTime(s.duration) : ""}</span>
+                            </Button>
+                            <span className="lib-track__actions">
+                              <IconButton
+                                icon="moreVertical"
+                                label={trackLabel}
+                                aria-haspopup="menu"
+                                aria-expanded={menuOpen}
+                                onClick={(e) => toggleButtonMenu(e, targetKey, trackLabel, getTrackItems())}
+                              />
                             </span>
-                            <span className="lib-row__artist">{s.artist}</span>
-                            <span className="lib-track__title">{s.title}</span>
-                            {s.has_lyrics && <span className="muted lib-track__tag">{t("lib.lyrics")}</span>}
-                            <span className="num lib-row__time">{s.duration ? formatTime(s.duration) : ""}</span>
-                          </Button>
-                          <span className="lib-track__actions">
-                            <IconButton icon={fav ? "heartFilled" : "heart"} pressed={fav}
-                              label={t(fav ? "pl.unfavTrack" : "pl.favTrack", { title: s.title })}
-                              onClick={() => plStore.toggleFavorite(s.path)} />
-                            <IconButton icon="playlist" label={t("pl.addTrack", { title: s.title })}
-                              onClick={() => setPickerTrack({ path: s.path, title: s.title })} />
-                            <IconButton icon="playNext" label={t("lib.playNextTrack", { title: s.title })} onClick={() => playNext(songsToItems([s]))} />
-                            <IconButton icon="plus" label={t("lib.addTrack", { title: s.title })} onClick={() => addToQueue(songsToItems([s]))} />
-                            <IconButton icon="trash" label={t("lib.deleteTrack", { title: s.title })} disabled={busyAlbum || deletingThis}
-                              onClick={() => setConfirmDelete({ kind: "track", path: s.path, title: s.title, collectionId: s.collection_id })} />
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </section>
-              ))}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </section>
+                );
+              })}
             </div>
           )}
         </>
@@ -779,7 +1063,8 @@ export function LibraryView({
         )
       )}
 
-      {deleteDialog}
+      {actionMenu}
+      {dialogs}
     </main>
   );
 }

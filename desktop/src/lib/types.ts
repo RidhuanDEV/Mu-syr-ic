@@ -121,6 +121,14 @@ export type LibraryTrack = {
   path: string;
   cover: string | null;
   has_lyrics: boolean;
+  size_bytes?: number;
+};
+
+export type DeleteResult = {
+  collection_id: number;
+  deleted_paths: string[];
+  deleted_album: boolean;
+  freed_bytes: number;
 };
 
 export type LibrarySong = LibraryTrack & {
@@ -247,7 +255,12 @@ export const isSettings = (v: unknown): v is Settings =>
 
 export const isLibraryTrack = (v: unknown): v is LibraryTrack =>
   isObject(v) && isInt(v.disc) && isInt(v.track) && isStr(v.title) && isStr(v.path) &&
-  isNullable(isStr)(v.cover) && isBool(v.has_lyrics);
+  isNullable(isStr)(v.cover) && isBool(v.has_lyrics) &&
+  (v.size_bytes === undefined || typeof v.size_bytes === "number");
+
+export const isDeleteResult = (v: unknown): v is DeleteResult =>
+  isObject(v) && isInt(v.collection_id) && listOf(isStr)(v.deleted_paths) &&
+  isBool(v.deleted_album) && typeof v.freed_bytes === "number";
 
 export const isLibrarySong = (v: unknown): v is LibrarySong =>
   isObject(v) && isInt(v.collection_id) && isStr(v.artist) && isStr(v.album) &&

@@ -30,6 +30,7 @@ export type QueueAction =
   | { type: "toggleShuffle" }
   | { type: "cycleLoop" }
   | { type: "remove"; index: number }
+  | { type: "removeByPaths"; paths: readonly string[] }
   /** Put songs back into "up next" at `at` (0 = play next); used by Undo. */
   | { type: "insertUpcoming"; items: PlayItem[]; at: number }
   /** Reorder an item within "up next" (`0` = next song). */
@@ -37,13 +38,13 @@ export type QueueAction =
   /** Empty "up next" but keep the song that is playing. */
   | { type: "clearUpcoming" }
   | { type: "clear" }
-  | { type: "removePaths"; paths: readonly string[] }
   /** Native player moved to another index (e.g. lock-screen Next/Prev or sleep auto-advance) without reloading. */
   | { type: "syncPos"; pos: number; wantPlay?: boolean };
 
 export const initialQueue: QueueState = { queue: [], order: [], pos: -1, loop: "off", shuffle: false, wantPlay: false, loadToken: 0 };
 
 const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
+const normPath = (p: string): string => p.replace(/\\/g, "/").toLowerCase();
 
 function shuffled(values: number[]): number[] {
   const out = [...values];
@@ -133,6 +134,28 @@ export function queueReducer(s: QueueState, a: QueueAction): QueueState {
       // Removing the playing song moves on to whatever now sits at its place.
       return load({ ...s, queue, order }, Math.min(s.pos, order.length - 1), s.wantPlay);
     }
+    case "removeByPaths": {
+      if (a.paths.length === 0 || s.queue.length === 0) return s;
+      const drop = new Set(a.paths.map(normPath));
+      const keepOldIndexes: number[] = [];
+      const oldToNew = new Map<number, number>();
+      s.queue.forEach((item, idx) => {
+        if (!drop.has(normPath(item.path))) {
+          oldToNew.set(idx, keepOldIndexes.length);
+          keepOldIndexes.push(idx);
+        }
+      });
+      if (keepOldIndexes.length === s.queue.length) return s;
+      const queue = keepOldIndexes.map((idx) => s.queue[idx]);
+      if (queue.length === 0) return { ...initialQueue, loop: s.loop, shuffle: s.shuffle, loadToken: s.loadToken + 1 };
+      const currentOld = currentIndex(s);
+      const order = s.order.filter((oldIdx) => oldToNew.has(oldIdx)).map((oldIdx) => oldToNew.get(oldIdx)!);
+      if (currentOld === -1 || oldToNew.has(currentOld)) {
+        const newPos = currentOld === -1 ? -1 : order.indexOf(oldToNew.get(currentOld)!);
+        return { ...s, queue, order, pos: newPos };
+      }
+      return load({ ...s, queue, order }, Math.min(Math.max(s.pos, 0), order.length - 1), s.wantPlay);
+    }
     case "insertUpcoming": {
       if (a.items.length === 0) return s;
       const queue = [...s.queue, ...a.items];
@@ -158,35 +181,6 @@ export function queueReducer(s: QueueState, a: QueueAction): QueueState {
     }
     case "clear":
       return { ...initialQueue, loop: s.loop, shuffle: s.shuffle, loadToken: s.loadToken + 1 };
-    case "removePaths": {
-      if (a.paths.length === 0 || s.queue.length === 0) return s;
-      const blocked = new Set(a.paths.map((p) => p.replace(/\\/g, "/").toLowerCase()));
-      const keepOldIndex: number[] = [];
-      const indexMap = new Map<number, number>();
-      s.queue.forEach((item, i) => {
-        if (!blocked.has(item.path.replace(/\\/g, "/").toLowerCase())) {
-          indexMap.set(i, keepOldIndex.length);
-          keepOldIndex.push(i);
-        }
-      });
-      if (keepOldIndex.length === s.queue.length) return s;
-      if (keepOldIndex.length === 0) {
-        return { ...initialQueue, loop: s.loop, shuffle: s.shuffle, loadToken: s.loadToken + 1 };
-      }
-      const queue = keepOldIndex.map((oldIdx) => s.queue[oldIdx]);
-      const order: number[] = [];
-      for (const oldIdx of s.order) {
-        const mapped = indexMap.get(oldIdx);
-        if (mapped !== undefined) order.push(mapped);
-      }
-      const curOld = currentIndex(s);
-      const curMapped = curOld >= 0 ? indexMap.get(curOld) : undefined;
-      if (curMapped !== undefined) {
-        return { ...s, queue, order, pos: order.indexOf(curMapped) };
-      }
-      const nextPos = Math.min(Math.max(s.pos, 0), order.length - 1);
-      return load({ ...s, queue, order }, nextPos, false);
-    }
     case "syncPos": {
       if (a.pos < 0 || a.pos >= s.order.length) return s;
       const wantPlay = a.wantPlay ?? s.wantPlay;

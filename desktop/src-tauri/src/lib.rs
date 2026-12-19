@@ -11,6 +11,8 @@ mod itunes;
 mod remote;
 #[cfg(all(desktop, not(feature = "server-mode")))]
 mod sidecar;
+#[cfg(all(target_os = "windows", not(feature = "server-mode")))]
+mod updater;
 #[cfg(desktop)]
 mod window;
 
@@ -28,14 +30,33 @@ pub fn run() {
         .manage(window::WindowModeState::default());
 
     #[cfg(all(desktop, not(feature = "server-mode")))]
-    let builder = builder
-        .plugin(tauri_plugin_shell::init())
-        .manage(sidecar::Sidecar::default())
-        .setup(|app| {
-            sidecar::setup(app.handle());
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+    let builder = {
+        let builder = builder
+            .plugin(tauri_plugin_shell::init())
+            .manage(sidecar::Sidecar::default())
+            .setup(|app| {
+                sidecar::setup(app.handle());
+                Ok(())
+            });
+        #[cfg(target_os = "windows")]
+        let builder = builder
+            .manage(updater::UpdaterState::default())
+            .invoke_handler(tauri::generate_handler![
+                sidecar::sidecar_send,
+                sidecar::open_release_url,
+                updater::updater_check,
+                updater::updater_download,
+                updater::updater_install,
+                window::mini_enter,
+                window::mini_resize,
+                window::mini_set_collapsed,
+                window::mini_set_opacity,
+                window::mini_exit,
+                window::mini_drag,
+                window::app_close
+            ]);
+        #[cfg(not(target_os = "windows"))]
+        let builder = builder.invoke_handler(tauri::generate_handler![
             sidecar::sidecar_send,
             sidecar::open_release_url,
             window::mini_enter,
@@ -46,6 +67,8 @@ pub fn run() {
             window::mini_drag,
             window::app_close
         ]);
+        builder
+    };
 
     #[cfg(any(mobile, feature = "server-mode"))]
     let builder = builder.setup(|app| {
@@ -92,6 +115,10 @@ pub fn run() {
         remote::remote_read_lyrics,
         remote::remote_local_files,
         remote::remote_scan_local,
+        remote::remote_delete_local,
+        remote::remote_check_update,
+        remote::remote_download_apk,
+        remote::remote_cleanup_updates,
         itunes::itunes_fetch
     ]);
 

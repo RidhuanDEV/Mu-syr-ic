@@ -69,8 +69,16 @@ def _relativize(data: Any, root: Path) -> Any:
     if isinstance(data, list):
         return [_relativize(item, root) for item in data]
     if isinstance(data, dict):
-        return {k: (to_relative(v, root) if k in PATH_KEYS and isinstance(v, str) else _relativize(v, root))
-                for k, v in data.items()}
+        out: Dict[str, Any] = {}
+        for k, v in data.items():
+            if k in PATH_KEYS and isinstance(v, str):
+                out[k] = to_relative(v, root)
+            elif k == "deleted_paths" and isinstance(v, list):
+                rels = [to_relative(item, root) if isinstance(item, str) else None for item in v]
+                out[k] = [r for r in rels if r is not None]
+            else:
+                out[k] = _relativize(v, root)
+        return out
     return data
 
 

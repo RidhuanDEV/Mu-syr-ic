@@ -3,6 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import * as nativeAudio from "../../lib/nativeAudio";
 import { IS_ANDROID, type NativePlaybackState, type NativeTrack } from "../../lib/nativeAudio";
 import { isLibraryTrack, isObject } from "../../lib/types";
+import { clearSongOffsets } from "./lyricsState";
 import { currentItem, hasNext, hasPrevious, initialQueue, queueReducer, type LoopMode, type PlayItem, type QueueState } from "./queue";
 
 type PlayerApi = {
@@ -37,8 +38,9 @@ type PlayerApi = {
   moveUpcoming: (from: number, to: number) => void;
   clearUpcoming: () => void;
   clear: () => void;
-  /** Stops/detaches audio handles if any of `paths` is loaded and removes them from the queue before disk deletion. */
-  releasePaths: (paths: readonly string[]) => Promise<void>;
+  releaseForDelete: (paths: readonly string[]) => Promise<{ released: boolean; wasPlaying: boolean }>;
+  commitDeletedPaths: (paths: readonly string[]) => void;
+  restoreAfterDeleteFailed: (info: { released: boolean; wasPlaying: boolean }) => void;
 };
 
 type PlayerTime = { time: number; duration: number };
@@ -57,6 +59,8 @@ type SavedPlayer = {
   state: QueueState;
   time: number;
 };
+
+const normPlayerPath = (p: string): string => p.replace(/\\/g, "/").toLowerCase();
 
 const isPlayItem = (v: unknown): v is PlayItem =>
   isObject(v) && typeof v.uid === "string" && typeof v.album === "string" && typeof v.artist === "string" && isLibraryTrack(v);
@@ -572,25 +576,49 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       moveUpcoming: (from, to) => dispatch({ type: "moveUpcoming", from, to }),
       clearUpcoming: () => dispatch({ type: "clearUpcoming" }),
       clear: () => dispatch({ type: "clear" }),
-      releasePaths: async (paths) => {
-        if (paths.length === 0) return;
-        const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
-        const targetSet = new Set(paths.map(norm));
-        const activeMatches = current !== null && targetSet.has(norm(current.path));
-        if (activeMatches) {
-          if (IS_ANDROID) {
-            await nativeAudio.stop().catch(() => undefined);
-          } else {
-            audio.pause();
-            audio.removeAttribute("src");
-            audio.load();
-          }
-          setPlaying(false);
+      releaseForDelete: async (paths) => {
+        if (paths.length === 0 || !current) return { released: false, wasPlaying: false };
+        const targets = new Set(paths.map(normPlayerPath));
+        if (!targets.has(normPlayerPath(current.path))) return { released: false, wasPlaying: false };
+        const wasPlaying = playing || state.wantPlay;
+        dispatch({ type: "pause" });
+        setPlaying(false);
+        if (IS_ANDROID) {
+          await nativeAudio.stop().catch(() => undefined);
+          return { released: true, wasPlaying };
         }
-        dispatch({ type: "removePaths", paths });
-        if (activeMatches) {
-          // Give the OS/WebView a brief tick to release open file handles before unlinking (Windows WinError 32 guard).
-          await new Promise((resolve) => window.setTimeout(resolve, 60));
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+        setTime({ time: 0, duration: 0 });
+        await new Promise((resolve) => window.setTimeout(resolve, 80));
+        return { released: true, wasPlaying };
+      },
+      commitDeletedPaths: (paths) => {
+        clearSongOffsets(paths);
+        dispatch({ type: "removeByPaths", paths });
+      },
+      restoreAfterDeleteFailed: ({ released, wasPlaying }) => {
+        if (!released || !current) return;
+        if (IS_ANDROID) {
+          const tracks = orderedNativeTracks(state);
+          if (tracks.length > 0 && state.pos >= 0) {
+            void nativeAudio.setQueue({
+              tracks,
+              startIndex: state.pos,
+              positionMs: 0,
+              play: wasPlaying,
+              repeatMode: state.loop,
+              volume: muted ? 0 : volume,
+              keepCurrent: false,
+            });
+          }
+          return;
+        }
+        audio.src = convertFileSrc(current.path);
+        if (wasPlaying) {
+          dispatch({ type: "play" });
+          audio.play().catch(() => setPlaying(false));
         }
       },
     };

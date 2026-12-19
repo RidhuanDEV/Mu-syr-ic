@@ -1,6 +1,6 @@
 [package]
 name = "musyric-desktop"
-version = "0.1.2"
+version = "0.1.4"
 description = "Mu(syr)ic desktop shell"
 authors = ["you"]
 edition = "2024"
@@ -44,6 +44,9 @@ tauri-plugin-http = { version = "2.10", default-features = false, features = ["r
 futures-util = "0.3"
 tokio = { version = "1", features = ["fs", "io-util", "sync", "time"] }
 sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [features]
 # Build the desktop app as a server client (no bundled Python engine), e.g. for macOS.

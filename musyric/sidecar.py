@@ -40,6 +40,7 @@ def _redirect_stdio() -> None:
 
 log = logging.getLogger("musyric.sidecar")
 _write_lock = threading.Lock()
+_shutdown_event = threading.Event()
 MAX_LINE = 1_000_000
 MAX_QUEUED_JOBS = 50
 YOUTUBE_HOSTS = {"www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
@@ -143,9 +144,14 @@ class DownloadQueue:
         with self._lock:
             return any(j.state in ("queued", "running") for j in self._jobs)
 
-    def busy_collection(self, collection_id: int) -> bool:
+    def has_active_album(self, collection_id: int) -> bool:
         with self._lock:
-            return any(j.state in ("queued", "running") and j.album.collection_id == collection_id for j in self._jobs)
+            return any(
+                j.state in ("queued", "running") and j.album.collection_id == collection_id
+                for j in self._jobs
+            )
+
+    busy_collection = has_active_album
 
     def add(self, album: AlbumInfo, keys: List[Key], urls: Dict[Key, str]) -> Dict[str, Any]:
         with self._lock:
@@ -276,23 +282,15 @@ def _set_settings(params: Dict[str, Any]) -> Dict[str, Any]:
     return _publish_settings()
 
 
-def _delete_track(params: Dict[str, Any]) -> Dict[str, Any]:
-    raw_path = _require_str(params, "path", max_len=1000)
-    collection_id = params.get("collection_id")
-    if isinstance(collection_id, int) and not isinstance(collection_id, bool) and QUEUE.busy_collection(collection_id):
-        raise RuntimeError("Wait for this album's download to finish before deleting songs from it.")
-    return service.delete_track(raw_path)
-
-
-def _delete_album(params: Dict[str, Any]) -> Dict[str, Any]:
-    collection_id = _require_int(params, "collection_id")
-    if QUEUE.busy_collection(collection_id):
-        raise RuntimeError("Wait for this album's download to finish before deleting it.")
-    return service.delete_album(collection_id)
+def _shutdown(_params: Dict[str, Any]) -> Dict[str, Any]:
+    QUEUE.cancel(None)
+    _shutdown_event.set()
+    return {"shutting_down": True}
 
 
 METHODS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
     "ping": lambda _p: {"pong": True},
+    "shutdown": _shutdown,
     "albums": lambda p: service.list_albums(_require_str(p, "artist")),
     "search_albums": lambda p: service.list_albums_by_title(_require_str(p, "query")),
     "search_songs": lambda p: service.list_songs_by_query(_require_str(p, "query")),
@@ -306,12 +304,12 @@ METHODS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
     "library_tracks": lambda p: service.library_tracks(_require_int(p, "collection_id")),
     "library_all_tracks": lambda _p: service.library_all_tracks(),
     "library_snapshot": lambda _p: service.library_snapshot(),
-    "delete_track": _delete_track,
-    "delete_album": _delete_album,
     "lyrics": lambda p: service.read_lyrics(_require_str(p, "path", max_len=1000)),
     "save_lyrics": lambda p: service.save_lyrics(_require_str(p, "path", max_len=1000), _require_str(p, "text", max_len=60_000)),
     "save_lyrics_offset": lambda p: service.save_lyrics_offset(_require_str(p, "path", max_len=1000), _require_int(p, "offset_ms")),
     "refetch_lyrics": lambda p: service.refetch_lyrics(_require_str(p, "path", max_len=1000)),
+    "delete_track": lambda p: service.delete_track(_require_str(p, "path", max_len=1000), is_album_busy=QUEUE.has_active_album),
+    "delete_album": lambda p: service.delete_album(_require_int(p, "collection_id"), is_album_busy=QUEUE.has_active_album),
     "check_update": lambda p: service.check_update(_require_str(p, "current_version", max_len=40)),
 }
 
@@ -350,6 +348,15 @@ def main() -> None:
         line = raw.strip()
         if line:
             threading.Thread(target=_handle, args=(line,), daemon=True).start()
+            if '"shutdown"' in line:
+                _shutdown_event.wait(timeout=0.5)
+                break
+        if _shutdown_event.is_set():
+            break
+    if _shutdown_event.is_set():
+        worker = QUEUE._worker
+        if worker is not None and worker.is_alive():
+            worker.join(timeout=0.5)
 
 
 if __name__ == "__main__":
