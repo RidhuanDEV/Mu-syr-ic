@@ -244,6 +244,7 @@ export function LibraryView({
   const [open, setOpen] = useState<HistoryEntry | null>(null);
   const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState("");
+  const [playlistNameError, setPlaylistNameError] = useState<string | null>(null);
   const [deletePlaylistTarget, setDeletePlaylistTarget] = useState<LocalPlaylist | null>(null);
   const [pickerTrack, setPickerTrack] = useState<{ path: string; title: string } | null>(null);
   const [query, setQuery] = useState("");
@@ -684,9 +685,16 @@ export function LibraryView({
 
   function handleCreatePlaylist(e: FormEvent) {
     e.preventDefault();
-    const created = plStore.createPlaylist(newPlaylistName);
+    const trimmed = newPlaylistName.trim();
+    if (!trimmed) return;
+    if (plStore.hasPlaylistName(trimmed)) {
+      setPlaylistNameError(t("pl.duplicateName", { name: trimmed }));
+      return;
+    }
+    const created = plStore.createPlaylist(trimmed);
     if (created) {
       setNewPlaylistName("");
+      setPlaylistNameError(null);
       notify({ message: t("pl.created", { name: created.name }), tone: "success", key: "playlist" });
     }
   }
@@ -976,12 +984,21 @@ export function LibraryView({
 
       {mode === "favorites" && (
         <>
-          {favoriteSongs.length === 0 ? (
-            <p className="muted">{t("pl.emptyFavorites")}</p>
-          ) : (
-            <ol className="lib-tracks">
-              {favoriteSongs.map((s, idx) => renderFlatSongRow(s, favoriteSongs, idx))}
-            </ol>
+          {songs.state === "loading" && <p className="muted">{t("lib.loadingSongs")}</p>}
+          {songs.state === "error" && (
+            <div className="search-error">
+              <p className="error" role="alert">{engine(songs.message)}</p>
+              <Button variant="ghost" onClick={() => void load()}>{t("search.retry")}</Button>
+            </div>
+          )}
+          {songs.state === "ok" && (
+            favoriteSongs.length === 0 ? (
+              <p className="muted">{t("pl.emptyFavorites")}</p>
+            ) : (
+              <ol className="lib-tracks">
+                {favoriteSongs.map((s, idx) => renderFlatSongRow(s, favoriteSongs, idx))}
+              </ol>
+            )
           )}
         </>
       )}
@@ -1029,11 +1046,17 @@ export function LibraryView({
                 hideLabel
                 placeholder={t("pl.newPlaceholder")}
                 value={newPlaylistName}
-                onChange={(e) => setNewPlaylistName(e.currentTarget.value)}
+                onChange={(e) => {
+                  setNewPlaylistName(e.currentTarget.value);
+                  if (playlistNameError) setPlaylistNameError(null);
+                }}
+                aria-invalid={playlistNameError ? true : undefined}
+                aria-describedby={playlistNameError ? "pl-create-error" : undefined}
                 maxLength={80}
               />
               <Button type="submit" variant="primary" disabled={!newPlaylistName.trim()}>{t("pl.create")}</Button>
             </form>
+            {playlistNameError && <p id="pl-create-error" className="error pl-picker__error" role="alert">{playlistNameError}</p>}
             {plStore.playlists.length === 0 ? (
               <p className="muted">{t("pl.emptyList")}</p>
             ) : (

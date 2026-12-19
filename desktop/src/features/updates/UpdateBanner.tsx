@@ -52,7 +52,14 @@ export function UpdateBanner({ downloadsActive }: { downloadsActive: boolean }) 
           )}
         </span>
         {phase === "downloading" && (
-          <div className="xfer-bar__track update-banner__track">
+          <div
+            className={`xfer-bar__track update-banner__track${pct === null ? " xfer-bar__track--indeterminate" : ""}`}
+            role="progressbar"
+            aria-label={t("upd.downloading", { v: info.latest_version })}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct !== null ? pct : undefined}
+          >
             <div
               className="xfer-bar__fill"
               style={pct !== null ? { transform: `scaleX(${pct / 100})` } : undefined}

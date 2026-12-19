@@ -45,7 +45,7 @@ const STARTUP_CHECK_DELAY_MS = 5000;
 const PERIODIC_CHECK_MS = 6 * 60 * 60 * 1000;
 
 export function UpdateProvider({ children }: { children: ReactNode }) {
-  const [version, setVersion] = useState("0.1.2");
+  const [version, setVersion] = useState("0.1.5");
   const [versionCode, setVersionCode] = useState<number | null>(null);
   const [phase, setPhase] = useState<UpdatePhase>("idle");
   const [info, setInfo] = useState<UpdateInfo | null>(null);
@@ -194,7 +194,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
           currentVersion: curName,
           versionCode: curCode,
         });
-        if (!isUpdateInfo(raw)) throw new Error("Unexpected update response.");
+        if (!isUpdateInfo(raw)) throw new Error("UPDATE_BAD_RESPONSE");
         setInfo(raw);
         if (raw.has_update) {
           setPhase(downloadedApkPathRef.current ? "ready" : "available");
@@ -249,7 +249,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
           })
         : await request("check_update", { current_version: currentVersion }, isUpdateInfo);
 
-      if (!isUpdateInfo(fallbackInfo)) throw new Error("Unexpected update response.");
+      if (!isUpdateInfo(fallbackInfo)) throw new Error("UPDATE_BAD_RESPONSE");
       setInfo(fallbackInfo);
       if (fallbackInfo.has_update) {
         setPhase("available");
@@ -286,7 +286,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
 
     if (IS_ANDROID) {
       if (!info?.download_url) {
-        setError("Update download URL is missing.");
+        setError("UPDATE_MISSING_URL");
         setPhase("error");
         return;
       }

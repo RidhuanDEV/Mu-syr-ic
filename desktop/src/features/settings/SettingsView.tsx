@@ -425,22 +425,20 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
               </div>
 
               {showProgressBar && (
-                <div className="update-progress" aria-live="polite">
+                <div className="xfer-bar" aria-live="polite">
                   <div
-                    className="update-progress__track"
+                    className={`xfer-bar__track${updaterPhase === "downloading" && knownTotal ? "" : " xfer-bar__track--indeterminate"}`}
                     role="progressbar"
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={updaterPhase === "downloading" && knownTotal ? pct : undefined}
                   >
                     <div
-                      className={updaterPhase === "downloading" && knownTotal
-                        ? "update-progress__fill"
-                        : "update-progress__fill update-progress__fill--indeterminate"}
-                      style={updaterPhase === "downloading" && knownTotal ? { width: `${pct}%` } : undefined}
+                      className="xfer-bar__fill"
+                      style={updaterPhase === "downloading" && knownTotal ? { transform: `scaleX(${pct / 100})` } : undefined}
                     />
                   </div>
-                  <p className="muted num">
+                  <p className="xfer-bar__stats muted num">
                     {updaterPhase === "verifying"
                       ? t("set.verifyingUpdate")
                       : knownTotal

@@ -33,10 +33,10 @@ function SeekBar() {
 function MiniProgress() {
   const { current } = usePlayer();
   const { time, duration } = usePlayerTime();
-  const pct = current && duration > 0 ? Math.min(Math.max((time / duration) * 100, 0), 100) : 0;
+  const ratio = current && duration > 0 ? Math.min(Math.max(time / duration, 0), 1) : 0;
   return (
     <span className="player__mini-progress" aria-hidden="true">
-      <span className="player__mini-progress-fill" style={{ width: `${pct.toFixed(2)}%` }} />
+      <span className="player__mini-progress-fill" style={{ transform: `scaleX(${ratio.toFixed(4)})` }} />
     </span>
   );
 }

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Icon } from "../../components/ui/Icon";
 import { IconButton } from "../../components/ui/IconButton";
 import { Marquee } from "../../components/ui/Marquee";
 import { Slider } from "../../components/ui/Slider";
+import { SurfaceButton } from "../../components/ui/SurfaceButton";
 import { useI18n } from "../../lib/i18n";
 import { activeLineIndex, formatTime, lrcOffsetSeconds, parseLrc } from "../../lib/lrc";
 import { request } from "../../lib/engine";
@@ -240,7 +241,7 @@ export function MiniPlayerView({ onExpand, onClose }: Props) {
 
   function onMouseDown(e: MouseEvent<HTMLElement>) {
     if (e.button !== 0) return;
-    const target = e.target as Element | null;
+    const target = e.target instanceof Element ? e.target : null;
     if (target?.closest("button, input, a, [role='slider'], .mini__opacity")) {
       pointerDownRef.current = true;
       return;
@@ -261,14 +262,18 @@ export function MiniPlayerView({ onExpand, onClose }: Props) {
       : t("mini.lyricsShow");
   const stickLabel = autoHide ? t("mini.autoHideOn") : t("mini.stickOn");
   const opacityPct = Math.round(opacity * 100);
-  const style = { "--mini-accent": accent } as CSSProperties;
+  const notchRef = useRef<HTMLButtonElement | null>(null);
+  const miniRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    notchRef.current?.style.setProperty("--mini-accent", accent);
+    miniRef.current?.style.setProperty("--mini-accent", accent);
+  }, [accent, collapsed]);
 
   if (collapsed) {
     return (
-      <button
-        type="button"
+      <SurfaceButton
+        ref={notchRef}
         className="mini-notch"
-        style={style}
         data-playing={playing || undefined}
         aria-label={t("mini.notchLabel")}
         title={t("mini.notchLabel")}
@@ -277,16 +282,16 @@ export function MiniPlayerView({ onExpand, onClose }: Props) {
         onFocus={expandFromNotch}
       >
         <span className="mini-notch__bar" aria-hidden="true" />
-      </button>
+      </SurfaceButton>
     );
   }
 
   return (
     <section
+      ref={miniRef}
       className="mini"
       aria-label={t("mini.label")}
       data-lyrics={showLyrics || undefined}
-      style={style}
       onMouseDown={onMouseDown}
       onMouseEnter={clearHideTimer}
       onMouseLeave={scheduleAutoHide}
@@ -306,8 +311,7 @@ export function MiniPlayerView({ onExpand, onClose }: Props) {
             <span className="num mini__opacity-val">{opacityPct}%</span>
           </div>
         )}
-        <button
-          type="button"
+        <SurfaceButton
           className="mini__win-btn"
           aria-label={t("mini.opacity")}
           aria-pressed={opacityOpen}
@@ -315,9 +319,8 @@ export function MiniPlayerView({ onExpand, onClose }: Props) {
           onClick={() => setOpacityOpen((v) => !v)}
         >
           <Icon name="opacity" size={14} />
-        </button>
-        <button
-          type="button"
+        </SurfaceButton>
+        <SurfaceButton
           className="mini__win-btn"
           aria-label={stickLabel}
           aria-pressed={!autoHide}
@@ -325,25 +328,23 @@ export function MiniPlayerView({ onExpand, onClose }: Props) {
           onClick={toggleAutoHide}
         >
           <Icon name="pin" size={14} />
-        </button>
-        <button
-          type="button"
+        </SurfaceButton>
+        <SurfaceButton
           className="mini__win-btn"
           aria-label={t("mini.expand")}
           title={t("mini.expand")}
           onClick={onExpand}
         >
           <Icon name="expand" size={14} />
-        </button>
-        <button
-          type="button"
+        </SurfaceButton>
+        <SurfaceButton
           className="mini__win-btn mini__win-btn--close"
           aria-label={t("mini.close")}
           title={t("mini.close")}
           onClick={onClose}
         >
           <Icon name="close" size={14} />
-        </button>
+        </SurfaceButton>
       </div>
 
       <div className="mini__left">
