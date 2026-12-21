@@ -36,7 +36,7 @@ func (e *EngineError) Error() string { return e.Message }
 // maxLine bounds one JSON line from the worker (lyrics and track lists stay far below it).
 const maxLine = 4 << 20
 
-var passEnv = []string{"PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SYSTEMROOT", "TEMP", "TMP"}
+var passEnv = []string{"PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SYSTEMROOT", "TEMP", "TMP", "MUSYRIC_COOKIES"}
 
 // UserDirs returns the user's music folder and engine data folder. The user id must be a UUID, so it can
 // never contain path separators or "..".
