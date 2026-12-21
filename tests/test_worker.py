@@ -292,3 +292,73 @@ class DeleteWorkerTests(unittest.TestCase):
         self.assertFalse(album_dir.exists())
 
 
+class DownloadFailFastTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.music_dir = self.tmp / "m"
+        self.data_dir = self.tmp / "d"
+        self.music_dir.mkdir(parents=True)
+        patches = [
+            mock.patch.dict(os.environ, {"MUSYRIC_MUSIC_DIR": str(self.music_dir)}),
+            mock.patch.object(config, "DEFAULT_DATA_DIR", self.data_dir),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        db.init_db()
+
+    def _tracks(self):
+        from musyric.itunes_client import TrackInfo
+        return [
+            TrackInfo(track_number=i, title=f"Track {i}", artist="Test", album="Album", year="2026", genre="Alt", disc_number=1, duration_ms=180000)
+            for i in range(1, 5)
+        ]
+
+    def _params(self):
+        return {
+            "album": {"collection_id": 999, "artist": "Test", "album": "Album", "cover_url_hq": "", "track_count": 4, "year": "2026"},
+            "keys": [[1, 1], [1, 2], [1, 3], [1, 4]],
+        }
+
+    def test_aborts_after_two_consecutive_failures_with_zero_success(self) -> None:
+        tracks = self._tracks()
+        calls = []
+
+        def fake_dl(_layout, track, on_stage, url=None, on_progress=None):
+            calls.append(track.track_number)
+            on_stage("failed", "blocked")
+            return "failed"
+
+        with (
+            mock.patch.object(worker, "get_tracks", return_value=tracks),
+            mock.patch.object(worker.service, "download_track", side_effect=fake_dl),
+            mock.patch.object(worker.service, "prepare_album") as prep,
+            mock.patch.object(worker.sidecar, "_emit"),
+        ):
+            prep.return_value = mock.Mock(album_dir=self.music_dir / "Test" / "Album")
+            with self.assertRaisesRegex(RuntimeError, "Stopped early"):
+                worker._download(self._params())
+        self.assertEqual(calls, [1, 2])
+
+    def test_continues_when_first_track_succeeds_then_others_fail(self) -> None:
+        tracks = self._tracks()
+        outcomes = iter(["done", "failed", "failed", "failed"])
+        calls = []
+
+        def fake_dl(_layout, track, on_stage, url=None, on_progress=None):
+            calls.append(track.track_number)
+            return next(outcomes)
+
+        with (
+            mock.patch.object(worker, "get_tracks", return_value=tracks),
+            mock.patch.object(worker.service, "download_track", side_effect=fake_dl),
+            mock.patch.object(worker.service, "prepare_album") as prep,
+            mock.patch.object(worker.sidecar, "_emit"),
+        ):
+            prep.return_value = mock.Mock(album_dir=self.music_dir / "Test" / "Album")
+            summary = worker._download(self._params())
+        self.assertEqual(calls, [1, 2, 3, 4])
+        self.assertEqual(summary["done"], 1)
+        self.assertEqual(summary["failed"], 3)
+
+

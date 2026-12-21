@@ -270,25 +270,14 @@ func (r *Runner) process(parent context.Context, job musyricdb.DownloadJob) {
 		r.finish(job, "CANCELLED", progress.json(), nil, "", log)
 		return
 	case final.err == nil:
+		if msg := summaryFailureMessage(final.summary); msg != "" {
+			r.finish(job, "FAILED", progress.json(), final.summary, msg, log)
+			return
+		}
 		r.finish(job, "DONE", progress.json(), final.summary, "", log)
 		return
 	}
 	var engineErr *EngineError
-	if r.Store != nil && outcome != outcomeLost {
-		if musicDir, dataDir, err := r.Engine.UserDirs(job.UserID); err == nil {
-			uploadCtx, cancelUpload := context.WithTimeout(context.Background(), 5*time.Minute)
-			uploadErr := r.Store.UploadAndEvictMedia(uploadCtx, job.UserID, musicDir, dataDir)
-			cancelUpload()
-			if uploadErr != nil {
-				log.Error("upload downloaded media to object storage", "error", uploadErr)
-				if final.err == nil && outcome == outcomeDone {
-					r.finish(job, "FAILED", progress.json(), nil, "Could not upload downloaded songs to storage. Try again.", log)
-					return
-				}
-			}
-		}
-	}
-
 	switch {
 	case errors.As(final.err, &engineErr):
 		r.finish(job, "FAILED", progress.json(), nil, engineErr.Message, log)
@@ -332,6 +321,30 @@ func (r *Runner) release(job musyricdb.DownloadJob, message string, log *slog.Lo
 	}); err != nil {
 		log.Warn("could not release download job", "error", err)
 	}
+}
+
+func summaryFailureMessage(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s struct {
+		Done     int `json:"done"`
+		Skipped  int `json:"skipped"`
+		NotFound int `json:"not_found"`
+		Failed   int `json:"failed"`
+	}
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	if s.Done == 0 && s.Skipped == 0 {
+		if s.Failed > 0 {
+			return "All tracks failed to download."
+		}
+		if s.NotFound > 0 {
+			return "No matching tracks were found on YouTube."
+		}
+	}
+	return ""
 }
 
 func sleep(ctx context.Context, d time.Duration) {

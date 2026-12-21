@@ -26,3 +26,25 @@ func TestLiveProgressStoreAndEventClassifier(t *testing.T) {
 		t.Fatalf("expected empty after delete, got %q", string(got))
 	}
 }
+
+func TestSummaryFailureMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"all_failed", `{"done":0,"skipped":0,"not_found":0,"failed":10}`, true},
+		{"all_not_found", `{"done":0,"skipped":0,"not_found":3,"failed":0}`, true},
+		{"partial_success", `{"done":1,"skipped":0,"not_found":0,"failed":9}`, false},
+		{"all_skipped", `{"done":0,"skipped":4,"not_found":0,"failed":0}`, false},
+		{"empty_raw", ``, false},
+		{"bad_json", `{not-json`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := summaryFailureMessage(json.RawMessage(tc.raw))
+			if (got != "") != tc.want {
+				t.Fatalf("summaryFailureMessage(%s) = %q, wantNonEmpty=%v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}

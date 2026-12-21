@@ -96,6 +96,7 @@ def _download(params: Dict[str, Any]) -> Dict[str, Any]:
     selected = [t for t in tracks if (t.disc_number, t.track_number) in wanted]
     layout = service.prepare_album(album, tracks)
     summary: Dict[str, Any] = {"done": 0, "skipped": 0, "not_found": 0, "failed": 0}
+    consecutive_failed = 0
     for index, track in enumerate(selected):
         key = (track.disc_number, track.track_number)
         base = {"disc": key[0], "track": key[1], "title": track.title, "index": index, "total": len(selected)}
@@ -108,6 +109,14 @@ def _download(params: Dict[str, Any]) -> Dict[str, Any]:
 
         outcome = service.download_track(layout, track, on_stage, url=urls.get(key), on_progress=on_progress)
         summary[outcome] += 1
+        if outcome == "failed":
+            consecutive_failed += 1
+            if consecutive_failed >= 2 and summary["done"] == 0 and summary["skipped"] == 0:
+                raise RuntimeError(
+                    "Downloads failed consecutively (YouTube may be blocking this server's IP or asking for cookies). Stopped early."
+                )
+        else:
+            consecutive_failed = 0
     summary["folder"] = str(layout.album_dir)
     return summary
 
