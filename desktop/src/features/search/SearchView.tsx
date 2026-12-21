@@ -4,8 +4,10 @@ import { Checkbox } from "../../components/ui/Checkbox";
 import { Icon } from "../../components/ui/Icon";
 import { IconButton } from "../../components/ui/IconButton";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { SurfaceButton } from "../../components/ui/SurfaceButton";
 import { TextField } from "../../components/ui/TextField";
 import { useToast } from "../../components/ui/Toast";
+import { formatBytes, formatEta, formatSpeed } from "../../lib/format";
 import { useI18n, type Translate } from "../../lib/i18n";
 import { errorText, type Load } from "../../lib/load";
 import { request } from "../../lib/engine";
@@ -348,9 +350,8 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, d
             <div className="recent-searches" aria-label={t("search.recent")}>
               <div className="recent-searches__chips">
                 {recent.map((item) => (
-                  <button
+                  <SurfaceButton
                     key={`${item.mode}:${item.query}`}
-                    type="button"
                     className="recent-chip"
                     onClick={() => {
                       setMode(item.mode);
@@ -362,7 +363,7 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, d
                       {item.mode === "song" ? t("search.modeSong") : item.mode === "album" ? t("search.modeAlbum") : t("search.modeArtist")}
                     </span>
                     <span className="recent-chip__text">{item.query}</span>
-                  </button>
+                  </SurfaceButton>
                 ))}
               </div>
               <Button variant="ghost" onClick={clearRecent}>{t("search.clearRecent")}</Button>
@@ -393,52 +394,84 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, d
                     const live = progress.get(hitKey);
                     const previewActive = preview.activeKey === previewKey && (preview.status === "loading" || preview.status === "playing");
                     const hasPreview = Boolean(hit.preview_url);
+                    const stage = live?.stage;
+                    const transfer = stage === "downloading" ? live?.progress ?? null : null;
+                    const showBar = stage === "searching" || stage === "downloading" || stage === "lyrics" || stage === "tagging";
+                    const pct = transfer?.percent !== null && transfer?.percent !== undefined
+                      ? Math.min(Math.max(transfer.percent, 0), 100)
+                      : null;
+                    const indeterminate = stage === "searching" || stage === "lyrics" || stage === "tagging" ||
+                      (stage === "downloading" && (transfer === null || pct === null));
+                    const speedText = formatSpeed(transfer?.speed_bps);
+                    const etaText = formatEta(transfer?.eta_seconds);
+                    const bytesText = transfer && transfer.downloaded_bytes > 0
+                      ? (transfer.total_bytes
+                        ? `${formatBytes(transfer.downloaded_bytes)} / ${formatBytes(transfer.total_bytes)}`
+                        : formatBytes(transfer.downloaded_bytes))
+                      : null;
                     return (
                       <li key={hitKey} className="song-hit">
-                        <button
-                          type="button"
-                          className="track__preview"
-                          data-state={preview.activeKey === previewKey ? preview.status : "idle"}
-                          disabled={!hasPreview}
-                          aria-label={hasPreview
-                            ? (previewActive ? t("track.previewStop", { title: hit.title }) : t("track.previewPlay", { title: hit.title }))
-                            : t("track.previewUnavailable")}
-                          aria-pressed={previewActive}
-                          onClick={() => preview.toggle(previewKey, hit.preview_url)}
-                        >
-                          <Icon name={previewActive ? "pause" : "play"} size={14} />
-                        </button>
-                        <Button variant="row" aria-current={selected?.collection_id === hit.collection_id || undefined}
-                          onClick={() => openAlbum(hitToAlbum(hit))}>
-                          {hit.cover_url_hq ? (
-                            <img key={`${hitKey}-${coverAttempt}`} src={thumb(hit.cover_url_hq)} alt="" width={44} height={44} loading="lazy" />
-                          ) : (
-                            <span className="lib-album-thumb lib-song__cover--empty" aria-hidden="true"><Icon name="note" size={18} /></span>
-                          )}
-                          <span className="album-row__text">
-                            <span className="album-row__title">{hit.title}</span>
-                            <span className="muted">{hit.artist} · {hit.album}</span>
-                          </span>
-                          <span className="muted num song-hit__dur">{formatDuration(hit.duration_ms)}</span>
-                        </Button>
-                        <span className="song-hit__action">
-                          {live ? (
-                            <span className={`stage stage--${live.stage} num`}>
-                              {live.stage === "downloading" && live.progress?.percent !== null && live.progress?.percent !== undefined
-                                ? `${Math.round(live.progress.percent)}%`
-                                : t(`stage.${live.stage}`)}
+                        <div className="song-hit__main">
+                          <SurfaceButton
+                            className="track__preview"
+                            data-state={preview.activeKey === previewKey ? preview.status : "idle"}
+                            disabled={!hasPreview}
+                            aria-label={hasPreview
+                              ? (previewActive ? t("track.previewStop", { title: hit.title }) : t("track.previewPlay", { title: hit.title }))
+                              : t("track.previewUnavailable")}
+                            aria-pressed={previewActive}
+                            onClick={() => preview.toggle(previewKey, hit.preview_url)}
+                          >
+                            <Icon name={previewActive ? "pause" : "play"} size={14} />
+                          </SurfaceButton>
+                          <Button variant="row" aria-current={selected?.collection_id === hit.collection_id || undefined}
+                            onClick={() => openAlbum(hitToAlbum(hit))}>
+                            {hit.cover_url_hq ? (
+                              <img key={`${hitKey}-${coverAttempt}`} src={thumb(hit.cover_url_hq)} alt="" width={44} height={44} loading="lazy" />
+                            ) : (
+                              <span className="lib-album-thumb lib-song__cover--empty" aria-hidden="true"><Icon name="note" size={18} /></span>
+                            )}
+                            <span className="album-row__text">
+                              <span className="album-row__title">{hit.title}</span>
+                              <span className="muted">{hit.artist} · {hit.album}</span>
                             </span>
-                          ) : hit.downloaded ? (
-                            <span className="badge">{t("track.onDisk")}</span>
-                          ) : (
-                            <IconButton
-                              icon="download"
-                              label={t("search.downloadSongOne", { title: hit.title })}
-                              disabled={!engineReady}
-                              onClick={() => quickDownloadSong(hit)}
-                            />
-                          )}
-                        </span>
+                            <span className="muted num song-hit__dur">{formatDuration(hit.duration_ms)}</span>
+                          </Button>
+                          <span className="song-hit__action">
+                            {live ? (
+                              <span className={`stage stage--${live.stage} num`}>
+                                {stage === "downloading" && pct !== null
+                                  ? `${Math.round(pct)}%${speedText ? ` · ${speedText}` : ""}`
+                                  : t(`stage.${live.stage}`)}
+                              </span>
+                            ) : hit.downloaded ? (
+                              <span className="badge">{t("track.onDisk")}</span>
+                            ) : (
+                              <IconButton
+                                icon="download"
+                                label={t("search.downloadSongOne", { title: hit.title })}
+                                disabled={!engineReady}
+                                onClick={() => quickDownloadSong(hit)}
+                              />
+                            )}
+                          </span>
+                        </div>
+                        {showBar && (
+                          <div className="xfer-bar song-hit__bar" role="progressbar"
+                            aria-label={t("dl.trackProgressLabel", { title: hit.title })}
+                            aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct !== null ? Math.round(pct) : undefined}>
+                            <div className={`xfer-bar__track${indeterminate ? " xfer-bar__track--indeterminate" : ""}`}>
+                              <div className="xfer-bar__fill" style={pct !== null ? { transform: `scaleX(${pct / 100})` } : undefined} />
+                            </div>
+                            {(bytesText || speedText || etaText) && (
+                              <div className="xfer-bar__stats muted num">
+                                {bytesText && <span>{bytesText}</span>}
+                                {speedText && <span>{speedText}</span>}
+                                {etaText && <span>{etaText}</span>}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </li>
                     );
                   })}

@@ -122,3 +122,32 @@ func TestRefreshLifetimes(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresPoolerUsername(t *testing.T) {
+	for _, item := range []struct {
+		provider string
+		user     string
+		valid    bool
+	}{
+		{"postgresql", "postgres.bruseoikrwstiytlrusd", true},
+		{"postgresql", "app_role.proj_123", true},
+		{"postgresql", "postgres", true},
+		{"postgresql", "postgres.", false},
+		{"postgresql", ".bruseoikrwstiytlrusd", false},
+		{"postgresql", "postgres..ref", false},
+		{"postgresql", "postgres.ref.extra", false},
+		{"postgresql", "postgres.ref;drop", false},
+		{"mysql", "root.projref", false},
+	} {
+		t.Run(item.provider+"-"+item.user, func(t *testing.T) {
+			t.Setenv("NODE_ENV", "test")
+			t.Setenv("DB_PROVIDER", item.provider)
+			t.Setenv("JWT_SECRET", strings.Repeat("x", 40))
+			t.Setenv("DATABASE_URL", fmt.Sprintf("%s://%s:fixture@localhost:5432/postgres", item.provider, item.user))
+			_, err := Load()
+			if (err == nil) != item.valid {
+				t.Fatalf("user %q expected accepted=%v, got %v", item.user, item.valid, err)
+			}
+		})
+	}
+}

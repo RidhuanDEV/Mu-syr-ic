@@ -55,6 +55,7 @@ export type PlaylistApi = {
   playlists: readonly LocalPlaylist[];
   isFavorite: (path: string) => boolean;
   toggleFavorite: (path: string) => boolean;
+  hasPlaylistName: (name: string) => boolean;
   createPlaylist: (name: string, initialPath?: string) => LocalPlaylist | null;
   deletePlaylist: (id: string) => void;
   toggleTrackInPlaylist: (playlistId: string, path: string) => boolean;
@@ -93,9 +94,17 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
     return added;
   }, [update]);
 
+  const hasPlaylistName = useCallback((rawName: string): boolean => {
+    const folded = rawName.trim().toLowerCase();
+    if (!folded) return false;
+    return state.playlists.some((p) => p.name.trim().toLowerCase() === folded);
+  }, [state.playlists]);
+
   const createPlaylist = useCallback((rawName: string, initialPath?: string): LocalPlaylist | null => {
     const name = rawName.trim().slice(0, 80);
     if (!name) return null;
+    const folded = name.toLowerCase();
+    if (state.playlists.some((p) => p.name.trim().toLowerCase() === folded)) return null;
     const pl: LocalPlaylist = {
       id: `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       name,
@@ -104,7 +113,7 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
     };
     update((prev) => ({ ...prev, playlists: [pl, ...prev.playlists] }));
     return pl;
-  }, [update]);
+  }, [state.playlists, update]);
 
   const deletePlaylist = useCallback((id: string) => {
     update((prev) => ({ ...prev, playlists: prev.playlists.filter((p) => p.id !== id) }));
@@ -148,6 +157,7 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
     playlists: state.playlists,
     isFavorite,
     toggleFavorite,
+    hasPlaylistName,
     createPlaylist,
     deletePlaylist,
     toggleTrackInPlaylist,
@@ -155,7 +165,7 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
     prunePaths,
   }), [
     favorites, state.playlists, isFavorite, toggleFavorite,
-    createPlaylist, deletePlaylist, toggleTrackInPlaylist, removeTrackFromPlaylist, prunePaths,
+    hasPlaylistName, createPlaylist, deletePlaylist, toggleTrackInPlaylist, removeTrackFromPlaylist, prunePaths,
   ]);
 
   return <PlaylistContext.Provider value={value}>{children}</PlaylistContext.Provider>;

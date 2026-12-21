@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { Icon } from "../../components/ui/Icon";
+import { SurfaceButton } from "../../components/ui/SurfaceButton";
 import { TextField } from "../../components/ui/TextField";
 import { formatBytes, formatEta, formatSpeed } from "../../lib/format";
 import { useI18n, type MessageKey } from "../../lib/i18n";
@@ -93,6 +94,11 @@ export function TrackRow({
       ? t("track.previewLoading")
       : previewLabel;
   const previewPercent = `${Math.round(previewProgress * 100)}%`;
+  const previewBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    previewBtnRef.current?.style.setProperty("--preview-progress", previewPercent);
+  }, [previewPercent]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -113,11 +119,10 @@ export function TrackRow({
   return (
     <li className="track track--stack" data-stage={stage}>
       <div className="track__line">
-        <button
-          type="button"
+        <SurfaceButton
+          ref={previewBtnRef}
           className="track__preview"
           data-state={previewStatus}
-          ref={(el) => { el?.style.setProperty("--preview-progress", previewPercent); }}
           disabled={!hasPreview}
           aria-label={previewLabel}
           aria-pressed={previewActive}
@@ -126,7 +131,7 @@ export function TrackRow({
           onClick={onPreviewToggle}
         >
           <Icon name={previewActive ? "pause" : "play"} size={14} />
-        </button>
+        </SurfaceButton>
         <Checkbox checked={checked} onChange={onToggle}>
           <span className="track__no">{number}</span>
           <span className="track__title">{track.title}</span>

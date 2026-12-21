@@ -25,7 +25,7 @@ import { hapticTap, IS_ANDROID, minimizeApp, onAndroidBack } from "./lib/nativeA
 import { PlaylistProvider } from "./lib/playlists";
 import { isOfflineMode, onOfflineModeChange } from "./lib/remote";
 import { ServerGate } from "./features/account/ServerGate";
-import { isObject, isQueueJob, isSettings, listOf, type Album, type DownloadSummary, type QueueJob, type Settings, type SyncProgressEvent } from "./lib/types";
+import { isLibrarySnapshot, isObject, isQueueJob, isSettings, listOf, type Album, type DownloadSummary, type QueueJob, type Settings, type SyncProgressEvent } from "./lib/types";
 import "./App.css";
 
 type Engine = "starting" | "ready" | "stopped";
@@ -366,6 +366,18 @@ function Shell() {
     notify({ message: res.position === 0 ? t("toast.downloadNow", vars) : t("toast.downloadQueued", vars), tone: "success" });
   }, [notify, t]);
   const ready = engine === "ready";
+  useEffect(() => {
+    if (view !== "settings" || !ready || storageUsage !== null) return;
+    let alive = true;
+    void request("library_snapshot", {}, isLibrarySnapshot)
+      .then((snap) => {
+        if (!alive) return;
+        const bytes = snap.songs.reduce((acc, s) => acc + (s.size_bytes ?? 0), 0);
+        setStorageUsage({ bytes, songs: snap.songs.length });
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [view, ready, storageUsage]);
   const visibleTabs = offline ? TABS.filter((tab) => tab.id !== "search" && tab.id !== "downloads") : TABS;
   const statusKind: StatusKind = offline && engine !== "stopped" ? "offline" : engine;
   const replayTour = useCallback(() => {

@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Icon } from "../../components/ui/Icon";
 import { IconButton } from "../../components/ui/IconButton";
 import { Marquee } from "../../components/ui/Marquee";
 import { Slider } from "../../components/ui/Slider";
+import { SurfaceButton } from "../../components/ui/SurfaceButton";
 import { useI18n } from "../../lib/i18n";
 import { activeLineIndex, formatTime, lrcOffsetSeconds, parseLrc, type LyricLine } from "../../lib/lrc";
 import { request } from "../../lib/engine";
@@ -213,8 +214,7 @@ function MiniLyricsDrawer({
               data-state={lineState}
               aria-current={i === active ? "true" : undefined}
             >
-              <button
-                type="button"
+              <SurfaceButton
                 className="mini__lyric-btn"
                 onClick={() => seek(Math.max(line.time - shift, 0))}
               >
@@ -223,7 +223,7 @@ function MiniLyricsDrawer({
                 ) : (
                   <span>{line.text || "\u266a"}</span>
                 )}
-              </button>
+              </SurfaceButton>
             </li>
           );
         })}
@@ -348,7 +348,7 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
 
   function onMouseDown(e: MouseEvent<HTMLElement>) {
     if (e.button !== 0) return;
-    const target = e.target as Element | null;
+    const target = e.target instanceof Element ? e.target : null;
     if (
       target?.closest(
         "button, input, a, [role='slider'], .mini__opacity, .mini__drawer-body, .mini__drawer-list, .mini__lyrics-scroll, .mini__plain-scroll",
@@ -366,15 +366,18 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
   const playlistLabel = drawer === "playlist" ? t("mini.playlistHide") : t("mini.playlistShow");
   const lyricsLabel = drawer === "lyrics" ? t("mini.lyricsHide") : t("mini.lyricsShow");
   const opacityPct = Math.round(opacity * 100);
+  const miniRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    miniRef.current?.style.setProperty("--mini-accent", accent);
+  }, [accent]);
   const volumePct = player.muted ? 0 : Math.round(player.volume * 100);
-  const style = { "--mini-accent": accent } as CSSProperties;
 
   return (
     <section
+      ref={miniRef}
       className="mini"
       aria-label={t("mini.label")}
       data-drawer={drawerOpen ? drawer : undefined}
-      style={style}
       onMouseDown={onMouseDown}
     >
       <div className="mini__deck">
@@ -398,8 +401,7 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
                 <span className="num mini__opacity-val">{opacityPct}%</span>
               </div>
             )}
-            <button
-              type="button"
+            <SurfaceButton
               className="mini__win-btn"
               aria-label={t("mini.opacity")}
               aria-pressed={opacityOpen}
@@ -407,25 +409,23 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
               onClick={() => setOpacityOpen((v) => !v)}
             >
               <Icon name="opacity" size={14} />
-            </button>
-            <button
-              type="button"
+            </SurfaceButton>
+            <SurfaceButton
               className="mini__win-btn"
               aria-label={t("mini.expand")}
               title={t("mini.expand")}
               onClick={onExpand}
             >
               <Icon name="expand" size={14} />
-            </button>
-            <button
-              type="button"
+            </SurfaceButton>
+            <SurfaceButton
               className="mini__win-btn mini__win-btn--close"
               aria-label={t("mini.close")}
               title={t("mini.close")}
               onClick={onClose}
             >
               <Icon name="close" size={14} />
-            </button>
+            </SurfaceButton>
           </div>
         </header>
 
@@ -463,8 +463,7 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
             </div>
 
             <div className="mini__volume">
-              <button
-                type="button"
+              <SurfaceButton
                 className="mini__vol-btn"
                 aria-label={t(player.muted ? "player.unmute" : "player.mute")}
                 aria-pressed={player.muted}
@@ -472,7 +471,7 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
                 onClick={player.toggleMute}
               >
                 <Icon name={player.muted || player.volume === 0 ? "muted" : "volume"} size={15} />
-              </button>
+              </SurfaceButton>
               <Slider
                 label={t("player.volume")}
                 value={volumePct}
@@ -548,8 +547,7 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
           </div>
 
           <div className="mini__toggles">
-            <button
-              type="button"
+            <SurfaceButton
               className="mini__toggle-btn"
               aria-label={playlistLabel}
               aria-pressed={drawer === "playlist"}
@@ -559,9 +557,8 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
             >
               <Icon name="queue" size={14} />
               <span>{t("mini.playlist")}</span>
-            </button>
-            <button
-              type="button"
+            </SurfaceButton>
+            <SurfaceButton
               className="mini__toggle-btn"
               aria-label={lyricsLabel}
               aria-pressed={drawer === "lyrics"}
@@ -571,7 +568,7 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
             >
               <Icon name="quoteLyrics" size={14} />
               <span>{t("mini.lyrics")}</span>
-            </button>
+            </SurfaceButton>
           </div>
         </div>
       </div>
@@ -587,15 +584,14 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
                 </span>
               )}
             </span>
-            <button
-              type="button"
+            <SurfaceButton
               className="mini__win-btn"
               aria-label={t("mini.drawerClose")}
               title={t("mini.drawerClose")}
               onClick={() => setDrawer("none")}
             >
               <Icon name="close" size={14} />
-            </button>
+            </SurfaceButton>
           </div>
 
           <div className="mini__drawer-body">
@@ -612,30 +608,28 @@ export function MiniPlayerView({ onExpand, onClose, backRef }: Props) {
                       </header>
                       <ol className="mini__group-list">
                         {group.items.map((row) => {
-                          const hasDur = typeof row.item.duration === "number" && Number.isFinite(row.item.duration) && row.item.duration > 0;
+                          const dur = typeof row.item.duration === "number" && Number.isFinite(row.item.duration) && row.item.duration > 0 ? row.item.duration : null;
                           return (
                             <li key={row.item.uid} className="mini__queue-row">
-                              <button
-                                type="button"
+                              <SurfaceButton
                                 className="mini__queue-play"
                                 aria-label={t("queue.playNow", { title: row.item.title })}
                                 onClick={() => player.playAt(row.queueIndex)}
                               >
                                 <span className="mini__queue-no num" aria-hidden="true">{row.position}</span>
                                 <span className="mini__queue-title" title={row.item.title}>{row.item.title}</span>
-                                {hasDur && (
-                                  <span className="mini__queue-dur num">{formatTime(row.item.duration as number)}</span>
+                                {dur !== null && (
+                                  <span className="mini__queue-dur num">{formatTime(dur)}</span>
                                 )}
-                              </button>
-                              <button
-                                type="button"
+                              </SurfaceButton>
+                              <SurfaceButton
                                 className="mini__queue-rm"
                                 aria-label={t("queue.remove", { title: row.item.title })}
                                 title={t("queue.remove", { title: row.item.title })}
                                 onClick={() => player.remove(row.queueIndex)}
                               >
                                 <Icon name="close" size={13} />
-                              </button>
+                              </SurfaceButton>
                             </li>
                           );
                         })}

@@ -201,6 +201,18 @@ func (s *Server) mountMusicFile() {
 		if actor == nil {
 			return nil, apiError(&APIError{Status: 401, Message: "Unauthorized", Errors: []string{}})
 		}
+		if s.Music.Store != nil {
+			target, err := s.Music.PresignFile(ctx, actor.ID, in.Path)
+			if err != nil {
+				return nil, apiError(err)
+			}
+			return &huma.StreamResponse{Body: func(hctx huma.Context) {
+				r, w := humachi.Unwrap(hctx)
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				http.Redirect(w, r, target, http.StatusFound)
+			}}, nil
+		}
 		f, err := s.Music.OpenFile(actor.ID, in.Path)
 		if err != nil {
 			return nil, apiError(err)

@@ -85,7 +85,9 @@ type Config struct {
 	MusicWorkerConcurrency int
 	MusicJobsEnabled       bool
 	// MusicEngineThreads sizes the one shared engine process for quick requests (0 = a new process per request).
-	MusicEngineThreads int
+	MusicEngineThreads     int
+	MusicObjectStorage     string
+	MusicPresignTTLSeconds int
 	// App auto-update metadata proxy (GitHub Releases with in-memory TTL cache).
 	UpdatesDesktopRepo     string
 	UpdatesAndroidRepo     string
@@ -321,7 +323,12 @@ func Load() (Config, error) {
 		dbMaximum = 64
 	}
 	identifier := regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	if !identifier.MatchString(username) || len(username) > maximum {
+	userIdentifier := identifier
+	if c.DatabaseProvider == "postgresql" {
+		// Allow Supavisor/Supabase pooler usernames formatted as <role>.<project-ref>.
+		userIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)?$`)
+	}
+	if !userIdentifier.MatchString(username) || len(username) > maximum {
 		return c, fmt.Errorf("%s username must be an ASCII SQL identifier (maximum %d characters)", c.DatabaseProvider, maximum)
 	}
 	databaseName := strings.TrimPrefix(parsedDatabase.Path, "/")
@@ -402,6 +409,25 @@ func Load() (Config, error) {
 	}
 	if c.MusicEngineThreads < 0 || c.MusicEngineThreads > 32 {
 		return c, errors.New("MUSIC_ENGINE_THREADS must be between 0 and 32")
+	}
+	c.MusicObjectStorage = strings.ToLower(strings.TrimSpace(getenv("MUSIC_OBJECT_STORAGE", "local")))
+	if c.MusicObjectStorage != "local" && c.MusicObjectStorage != "s3" {
+		return c, errors.New("MUSIC_OBJECT_STORAGE must be local or s3")
+	}
+	if c.MusicPresignTTLSeconds, err = integer("MUSIC_PRESIGN_TTL_SECONDS", 900); err != nil {
+		return c, err
+	}
+	if c.MusicPresignTTLSeconds < 60 || c.MusicPresignTTLSeconds > 3600 {
+		return c, errors.New("MUSIC_PRESIGN_TTL_SECONDS must be between 60 and 3600")
+	}
+	if c.MusicObjectStorage == "s3" {
+		if strings.TrimSpace(c.S3Region) == "" {
+			c.S3Region = "auto"
+		}
+		if strings.TrimSpace(c.S3Endpoint) == "" || strings.TrimSpace(c.S3Bucket) == "" ||
+			strings.TrimSpace(c.S3AccessKey) == "" || strings.TrimSpace(c.S3SecretKey) == "" {
+			return c, errors.New("MUSIC_OBJECT_STORAGE=s3 requires S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY")
+		}
 	}
 	c.UpdatesDesktopRepo = strings.TrimSpace(getenv("UPDATES_DESKTOP_REPO", "ilhamdsofyan/Mu-syr-ic"))
 	c.UpdatesAndroidRepo = strings.TrimSpace(getenv("UPDATES_ANDROID_REPO", "RidhuanDEV/Mu-syr-ic"))

@@ -11,13 +11,14 @@ system); a light scheme follows the OS setting using the board's "quick light mo
 
 The app's jobs are **find an album → choose tracks → download them**, then **play them with lyrics**. The track
 list and the download action carry the hierarchy on Search; the player bar and the lyric line carry it while
-listening. The board's favourite heart is not copied: the app has no favourites.
+listening. Favorites and local offline playlists are supported inside Library and PlayerBar using device-local storage.
 
 ## 2. Color tokens
 
 | Token | Dark | Light | Use in this app |
 | --- | --- | --- | --- |
-| `--md-primary` | `#7C3AED` | `#6200EE` | Primary button, selected album marker, checkbox fill, focus ring |
+| `--md-primary` | `#7C3AED` | `#6200EE` | Primary button, selected album marker, checkbox fill |
+| `--md-focus-ring` | `#A78BFA` *derived* | `#6200EE` | Keyboard `:focus-visible` outline (>= 3:1 across all surface elevations) |
 | `--md-on-primary` | `#FFFFFF` | `#FFFFFF` | Text on primary (5.70:1 dark, 7.63:1 light) |
 | `--md-primary-container` | `#2B1754` | `#EADDFF` *derived* | Selected album row |
 | `--md-tertiary` | `#00E5FF` | `#006874` *derived* | Progress bar, in-progress stage, "Downloaded" badge |
@@ -37,7 +38,7 @@ listening. The board's favourite heart is not copied: the app has no favourites.
 - Lyric gold marks only a match the user should check (Search).
 - The sung lyric line is a karaoke wipe from on-surface-variant (not yet sung) to on-surface (sung): "dark to white" in
   the dark theme, per the Monarch's Now Playing sketch (2026-12-11). Past lines: on-surface at 45%; future: variant at 60%.
-- Secondary pink stays unused until favourites exist.
+- Favorites (`heart` / `heartFilled`) currently use the tertiary active toggle rule; `--md-secondary` remains reserved if a distinct pink accent is ever adopted.
 - Toggle state (shuffle, repeat, open panel) uses tertiary, the same "active/live" meaning as progress.
 - At most one primary-filled control per view (the main action).
 
@@ -47,7 +48,8 @@ listening. The board's favourite heart is not copied: the app has no favourites.
 | on-surface on surface | 19.29 | AAA |
 | on-surface-variant on surface / container / container-high | 7.02 / 6.43 / 5.56 | AAA / AA / AA |
 | outline-variant on container | 2.21 | **Fails for text**: borders only |
-| primary on surface | 3.38 | UI (3:1) only, never small text |
+| primary on surface | 3.38 | UI (3:1) only, never small text (fails on container-high at 2.68:1) |
+| focus-ring *derived* on container-high (dark) | 5.61 | AA / UI pass across all dark panels |
 | tertiary on container | 11.48 | AAA |
 | error *derived* on container | 10.40 | AAA |
 | Light: on-surface / primary / on-surface-variant on surface | 16.22 / 7.24 / 8.87 | AAA |
