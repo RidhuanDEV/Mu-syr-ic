@@ -107,6 +107,7 @@ const en = {
   "dl.state.queued": "Waiting",
   "dl.state.running": "Downloading",
   "dl.state.finished": "Finished",
+  "dl.state.failed": "Failed",
   "dl.state.cancelled": "Cancelled",
   "dl.stopAfter": "Stop after this song",
   "dl.remove": "Remove",
@@ -161,6 +162,7 @@ const en = {
   "search.loadingSongs": "Looking up songs…",
   "search.emptySongs": "No songs found for “{q}”. Try another title or include the artist name.",
   "search.downloadSongOne": "Download {title}",
+  "search.songAlreadyOnDisk": "“{title}” is already in your library.",
   "search.recent": "Recent searches",
   "search.clearRecent": "Clear",
 
@@ -569,6 +571,7 @@ const id: Record<MessageKey, string> = {
   "dl.state.queued": "Menunggu",
   "dl.state.running": "Mengunduh",
   "dl.state.finished": "Selesai",
+  "dl.state.failed": "Gagal",
   "dl.state.cancelled": "Dibatalkan",
   "dl.stopAfter": "Berhenti setelah lagu ini",
   "dl.remove": "Hapus dari antrean",
@@ -890,6 +893,7 @@ const id: Record<MessageKey, string> = {
   "search.loadingSongs": "Mencari lagu…",
   "search.emptySongs": "Tidak ada lagu untuk “{q}”. Coba judul lain atau tambahkan nama artis.",
   "search.downloadSongOne": "Unduh {title}",
+  "search.songAlreadyOnDisk": "“{title}” sudah ada di pustaka Anda.",
   "search.recent": "Pencarian terakhir",
   "search.clearRecent": "Bersihkan",
 

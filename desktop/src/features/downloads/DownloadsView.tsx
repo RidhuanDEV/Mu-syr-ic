@@ -224,7 +224,9 @@ export function DownloadsView({ jobs, activeTracks, syncProgress = null, failedB
                           <span>{t("dl.retryFailed", { n: failedKeys.length })}</span>
                         </Button>
                       )}
-                      <span className="badge badge--partial">{t(STATE_KEY[j.state])}</span>
+                      <span className={`badge ${failedKeys.length > 0 ? "badge--danger" : "badge--partial"}`}>
+                        {failedKeys.length > 0 && j.state === "finished" ? t("dl.state.failed") : t(STATE_KEY[j.state])}
+                      </span>
                     </div>
                   </div>
                 </li>

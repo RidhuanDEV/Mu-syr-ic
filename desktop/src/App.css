@@ -132,6 +132,7 @@ h1, h2, p { margin: 0; }
   color: var(--md-tertiary); border: 1px solid currentColor;
 }
 .badge--partial { color: var(--md-on-surface-variant); }
+.badge--danger { color: var(--md-error); border-color: var(--md-error-border); background: var(--md-error-soft); }
 
 .detail__back { display: none; }
 .detail__head { display: flex; gap: 20px; align-items: center; padding: 20px; }
@@ -919,8 +920,8 @@ kbd {
   .np__lyrics > p { padding-top: 24px; }
   .np-sync-bar { display: flex; justify-content: flex-end; padding: 6px 0 2px; flex: none; }
   .np-sync-bar .ui-button {
-    min-height: 40px;
-    padding: 4px 10px;
+    min-height: 44px;
+    padding: 4px 12px;
     font-size: 13px;
     color: var(--md-on-surface-variant);
     gap: 6px;
@@ -935,9 +936,9 @@ kbd {
   }
   .np-sync[data-open] { display: flex; }
   .np-sync .eyebrow { flex-basis: 100%; margin: 0 0 2px; }
-  .np-sync .ui-button { min-height: 40px; padding: 4px 8px; font-size: 13px; }
+  .np-sync .ui-button { min-height: 44px; padding: 4px 10px; font-size: 13px; }
   .np-sync__value { min-width: 4.4em; font-size: 13px; }
-  .np-actions .ui-button { min-height: 42px; padding: 4px 12px; }
+  .np-actions .ui-button { min-height: 44px; padding: 4px 12px; }
   .np-sync__hint { flex-basis: 100%; margin-left: 0; }
   .np-actions {
     flex-basis: 100%;
@@ -988,7 +989,7 @@ kbd {
   .tray__item { gap: 2px; }
   .tray__no { width: 24px; height: 24px; font-size: 11px; }
   .tray__actions { gap: 0; }
-  .tray__actions .ui-icon-button { width: 40px; height: 40px; }
+  .tray__actions .ui-icon-button { width: 44px; height: 44px; }
 
   /* Toasts: clear of top status bar / notch */
   .ui-toasts {
@@ -1009,6 +1010,11 @@ kbd {
   .row-chevron { display: inline-flex; align-items: center; }
   .search { padding: 10px 12px; gap: 8px; }
   .search .ui-button { min-height: 44px; padding: 6px 16px; }
+  .search-modes .ui-segmented, .search-modes .ui-segmented__track { width: 100%; }
+  .search-modes .ui-segmented__track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .search-modes .ui-segmented__option { min-height: 44px; align-items: center; text-align: center; justify-content: center; }
+  .recent-searches .ui-button { min-height: 44px; flex: none; }
+  .recent-chip { min-height: 36px; padding: 6px 12px; }
   .album-list { padding: 6px; gap: 4px; }
   .album-list .ui-button--row { min-height: 62px; padding: 8px 10px; }
   .album-list img { width: 52px; height: 52px; }
@@ -1032,7 +1038,7 @@ kbd {
     row-gap: 2px;
     align-items: center;
   }
-  .track__preview { width: 42px; height: 42px; grid-row: 1 / span 2; }
+  .track__preview { width: 44px; height: 44px; grid-row: 1 / span 2; }
   .track .ui-checkbox { min-height: 36px; gap: 10px; }
   .ui-checkbox__label { gap: 8px; }
   .track__no { min-width: 2em; font-size: 13px; }
@@ -1053,7 +1059,7 @@ kbd {
   }
   .track__detail { margin: 2px 0 6px 52px; }
   .track__fix { margin: 2px 0 6px 52px; flex-wrap: wrap; gap: 6px; }
-  .track__fix .ui-button, .track__link .ui-button { min-height: 42px; }
+  .track__fix .ui-button, .track__link .ui-button { min-height: 44px; }
   .track__link { margin: 4px 0 8px 0; padding: 0 4px; }
   .track__link .ui-field { min-width: 0; flex-basis: 100%; }
   .actionbar { justify-content: space-between; gap: 10px; padding: 10px 12px; }
@@ -1068,7 +1074,7 @@ kbd {
   .lib-toolbar { flex-direction: column; align-items: stretch; gap: 10px; }
   .lib-toolbar .ui-segmented, .lib-toolbar .ui-segmented__track { width: 100%; }
   .lib-toolbar .ui-segmented__track { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lib-toolbar .ui-segmented__option { align-items: center; text-align: center; padding: 8px 12px; }
+  .lib-toolbar .ui-segmented__option { min-height: 44px; align-items: center; justify-content: center; text-align: center; padding: 8px 12px; }
   .lib-search { min-width: 0; max-width: none; width: 100%; }
   .lib-list .ui-button--row { min-height: 62px; padding: 8px 6px; }
   .lib-album-thumb { width: 48px; height: 48px; }
@@ -1120,11 +1126,13 @@ kbd {
 
   /* Downloads: card stack, full-width progress and touch cancel button */
   .job { border-radius: 12px; padding: 12px 14px; }
+  .job__controls { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .job .ui-button { justify-self: stretch; justify-content: center; min-height: 44px; border-color: var(--md-outline-variant); }
 
   /* Settings: full-width controls */
   .settings > * { max-width: 100%; }
   .settings__group { padding: 14px 0; gap: 10px; }
+  .settings__group p, .settings__path, .update-notes { overflow-wrap: anywhere; }
   .settings .ui-segmented__track { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
   .settings .ui-segmented__option { padding: 10px 12px; min-height: 48px; }
   .settings__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
@@ -1158,7 +1166,7 @@ kbd {
   .guide__toc a {
     white-space: nowrap;
     padding: 8px 14px;
-    min-height: 38px;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     border-radius: 999px;
@@ -1956,8 +1964,29 @@ kbd {
   flex: 1;
   min-width: 0;
 }
+.song-hit__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.song-hit__end {
+  flex: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-left: 4px;
+}
+.song-hit__dl-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--md-focus-ring);
+}
 .song-hit__bar {
-  padding: 0 8px 6px 38px;
+  padding: 0 12px 8px 12px;
+}
+.song-hit__detail {
+  margin: 0 12px 8px 12px;
 }
 .song-hit__dur {
   font-size: 12px;
@@ -1967,6 +1996,10 @@ kbd {
   flex: none;
   display: inline-flex;
   align-items: center;
+}
+.song-hit__action .ui-icon-button {
+  width: 44px;
+  height: 44px;
 }
 
 .pl-section {
@@ -2051,7 +2084,10 @@ kbd {
 .action-menu__item:hover:not(:disabled),
 .action-menu__item:focus-visible:not(:disabled) {
   background: var(--state-hover);
-  outline: none;
+}
+.action-menu__item:focus-visible:not(:disabled) {
+  outline: 2px solid var(--md-focus-ring);
+  outline-offset: -2px;
 }
 .action-menu__item:active:not(:disabled) {
   background: var(--state-press);

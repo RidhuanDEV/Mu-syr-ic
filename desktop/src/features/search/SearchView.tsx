@@ -157,10 +157,26 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, d
     }
   }, []);
 
-  // Refresh "On disk" marks when a job for the open album finishes.
+  // Refresh "On disk" marks when a download finishes (both open album and song search results).
   useEffect(() => {
-    if (lastSummary && selected && lastSummary.collection_id === selected.collection_id) void loadTracks(selected, false);
-  }, [lastSummary, selected, loadTracks]);
+    if (!lastSummary) return;
+    if (selected && lastSummary.collection_id === selected.collection_id) {
+      void loadTracks(selected, false);
+    }
+    if (lastSummary.done > 0) {
+      setSongs((prev) => {
+        if (prev.state !== "ok") return prev;
+        return {
+          state: "ok",
+          data: prev.data.map((hit) => {
+            if (hit.collection_id !== lastSummary.collection_id) return hit;
+            const live = progress.get(progressKey(hit.collection_id, hit.disc_number, hit.track_number));
+            return live?.stage === "done" || live?.stage === "skipped" ? { ...hit, downloaded: true } : hit;
+          }),
+        };
+      });
+    }
+  }, [lastSummary, selected, loadTracks, progress]);
 
   // Refresh "On disk" marks and album badges after songs or albums are deleted in Library.
   useEffect(() => {
@@ -179,6 +195,15 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, d
           }),
         };
       });
+      if (deletedSignal.deletedAlbum) {
+        setSongs((prev) => {
+          if (prev.state !== "ok") return prev;
+          return {
+            state: "ok",
+            data: prev.data.map((hit) => (hit.collection_id === targetId ? { ...hit, downloaded: false } : hit)),
+          };
+        });
+      }
     }
     if (selected && (deletedSignal.collectionId === undefined || selected.collection_id === deletedSignal.collectionId)) {
       void loadTracks(selected, false);
@@ -390,13 +415,12 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, d
                 <ul className="album-list song-hits">
                   {songs.data.map((hit) => {
                     const hitKey = `${hit.collection_id}:${hit.disc_number}-${hit.track_number}`;
-                    const previewKey = trackKey(hit.collection_id, hit.disc_number * 1000 + hit.track_number);
                     const live = progress.get(hitKey);
-                    const previewActive = preview.activeKey === previewKey && (preview.status === "loading" || preview.status === "playing");
-                    const hasPreview = Boolean(hit.preview_url);
                     const stage = live?.stage;
+                    const isActive = stage === "searching" || stage === "downloading" || stage === "lyrics" || stage === "tagging";
+                    const isOnDisk = hit.downloaded || stage === "done" || stage === "skipped";
+                    const isProblem = stage === "failed" || stage === "not_found";
                     const transfer = stage === "downloading" ? live?.progress ?? null : null;
-                    const showBar = stage === "searching" || stage === "downloading" || stage === "lyrics" || stage === "tagging";
                     const pct = transfer?.percent !== null && transfer?.percent !== undefined
                       ? Math.min(Math.max(transfer.percent, 0), 100)
                       : null;
@@ -409,54 +433,63 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, d
                         ? `${formatBytes(transfer.downloaded_bytes)} / ${formatBytes(transfer.total_bytes)}`
                         : formatBytes(transfer.downloaded_bytes))
                       : null;
+                    const handleRowClick = () => {
+                      if (!engineReady || isActive) return;
+                      if (isOnDisk) {
+                        notify({ message: t("search.songAlreadyOnDisk", { title: hit.title }), tone: "info", key: `on-disk-${hitKey}` });
+                        return;
+                      }
+                      quickDownloadSong(hit);
+                    };
                     return (
-                      <li key={hitKey} className="song-hit">
+                      <li key={hitKey} className="song-hit" data-stage={stage}>
                         <div className="song-hit__main">
-                          <SurfaceButton
-                            className="track__preview"
-                            data-state={preview.activeKey === previewKey ? preview.status : "idle"}
-                            disabled={!hasPreview}
-                            aria-label={hasPreview
-                              ? (previewActive ? t("track.previewStop", { title: hit.title }) : t("track.previewPlay", { title: hit.title }))
-                              : t("track.previewUnavailable")}
-                            aria-pressed={previewActive}
-                            onClick={() => preview.toggle(previewKey, hit.preview_url)}
+                          <Button
+                            variant="row"
+                            aria-label={isOnDisk
+                              ? t("search.songAlreadyOnDisk", { title: hit.title })
+                              : t("search.downloadSongOne", { title: hit.title })}
+                            disabled={!engineReady || isActive}
+                            onClick={handleRowClick}
                           >
-                            <Icon name={previewActive ? "pause" : "play"} size={14} />
-                          </SurfaceButton>
-                          <Button variant="row" aria-current={selected?.collection_id === hit.collection_id || undefined}
-                            onClick={() => openAlbum(hitToAlbum(hit))}>
                             {hit.cover_url_hq ? (
-                              <img key={`${hitKey}-${coverAttempt}`} src={thumb(hit.cover_url_hq)} alt="" width={44} height={44} loading="lazy" />
+                              <img key={`${hitKey}-${coverAttempt}`} src={thumb(hit.cover_url_hq)} alt="" width={48} height={48} loading="lazy" />
                             ) : (
                               <span className="lib-album-thumb lib-song__cover--empty" aria-hidden="true"><Icon name="note" size={18} /></span>
                             )}
                             <span className="album-row__text">
                               <span className="album-row__title">{hit.title}</span>
-                              <span className="muted">{hit.artist} · {hit.album}</span>
+                              <span className="muted song-hit__sub">{hit.artist} · {hit.album}</span>
                             </span>
-                            <span className="muted num song-hit__dur">{formatDuration(hit.duration_ms)}</span>
+                            <span className="song-hit__end">
+                              <span className="muted num song-hit__dur">{formatDuration(hit.duration_ms)}</span>
+                              {live ? (
+                                <span className={`stage stage--${live.stage} num`}>
+                                  {stage === "downloading" && pct !== null
+                                    ? `${Math.round(pct)}%`
+                                    : t(`stage.${live.stage}`)}
+                                </span>
+                              ) : isOnDisk ? (
+                                <span className="badge">{t("track.onDisk")}</span>
+                              ) : (
+                                <span className="song-hit__dl-icon" aria-hidden="true">
+                                  <Icon name="download" size={18} />
+                                </span>
+                              )}
+                            </span>
                           </Button>
-                          <span className="song-hit__action">
-                            {live ? (
-                              <span className={`stage stage--${live.stage} num`}>
-                                {stage === "downloading" && pct !== null
-                                  ? `${Math.round(pct)}%${speedText ? ` · ${speedText}` : ""}`
-                                  : t(`stage.${live.stage}`)}
-                              </span>
-                            ) : hit.downloaded ? (
-                              <span className="badge">{t("track.onDisk")}</span>
-                            ) : (
+                          {isProblem && (
+                            <span className="song-hit__action">
                               <IconButton
-                                icon="download"
-                                label={t("search.downloadSongOne", { title: hit.title })}
+                                icon="refresh"
+                                label={t("track.retry")}
                                 disabled={!engineReady}
                                 onClick={() => quickDownloadSong(hit)}
                               />
-                            )}
-                          </span>
+                            </span>
+                          )}
                         </div>
-                        {showBar && (
+                        {isActive && (
                           <div className="xfer-bar song-hit__bar" role="progressbar"
                             aria-label={t("dl.trackProgressLabel", { title: hit.title })}
                             aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct !== null ? Math.round(pct) : undefined}>
@@ -471,6 +504,9 @@ export function SearchView({ active, engineReady, progress, jobs, lastSummary, d
                               </div>
                             )}
                           </div>
+                        )}
+                        {isProblem && live?.detail && (
+                          <p className="track__detail song-hit__detail" role="alert">{engine(live.detail)}</p>
                         )}
                       </li>
                     );
