@@ -466,7 +466,7 @@ def get_album_tracks(collection_id: int) -> List[Dict[str, Any]]:
     init_db()
     with closing(get_connection()) as conn:
         rows = conn.execute(
-            "SELECT disc_number, track_number, title, file_path FROM tracks WHERE collection_id = ? "
+            "SELECT disc_number, track_number, title, file_path, duration FROM tracks WHERE collection_id = ? "
             "ORDER BY disc_number, track_number",
             (collection_id,),
         ).fetchall()

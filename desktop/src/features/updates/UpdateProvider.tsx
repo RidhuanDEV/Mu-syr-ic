@@ -45,7 +45,7 @@ const STARTUP_CHECK_DELAY_MS = 5000;
 const PERIODIC_CHECK_MS = 6 * 60 * 60 * 1000;
 
 export function UpdateProvider({ children }: { children: ReactNode }) {
-  const [version, setVersion] = useState("0.1.5");
+  const [version, setVersion] = useState("0.1.6");
   const [versionCode, setVersionCode] = useState<number | null>(null);
   const [phase, setPhase] = useState<UpdatePhase>("idle");
   const [info, setInfo] = useState<UpdateInfo | null>(null);

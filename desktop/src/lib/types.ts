@@ -121,6 +121,7 @@ export type LibraryTrack = {
   path: string;
   cover: string | null;
   has_lyrics: boolean;
+  duration?: number | null;
   size_bytes?: number;
 };
 
@@ -256,6 +257,7 @@ export const isSettings = (v: unknown): v is Settings =>
 export const isLibraryTrack = (v: unknown): v is LibraryTrack =>
   isObject(v) && isInt(v.disc) && isInt(v.track) && isStr(v.title) && isStr(v.path) &&
   isNullable(isStr)(v.cover) && isBool(v.has_lyrics) &&
+  (v.duration === undefined || v.duration === null || isNum(v.duration)) &&
   (v.size_bytes === undefined || typeof v.size_bytes === "number");
 
 export const isDeleteResult = (v: unknown): v is DeleteResult =>

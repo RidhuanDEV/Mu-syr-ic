@@ -68,7 +68,7 @@ export function SettingsView({ settings, downloadsActive, onReplayTour, offline 
   const { t, engine, lang, setLang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState("0.1.5");
+  const [version, setVersion] = useState("0.1.6");
 
   const [updaterPhase, setUpdaterPhase] = useState<UpdaterPhase>("idle");
   const [failedOp, setFailedOp] = useState<"check" | "download" | "install" | null>(null);
