@@ -234,22 +234,7 @@ func (r *Runner) process(parent context.Context, job musyricdb.DownloadJob) {
 			cancelRequested, err := r.Queries.RenewJob(context.WithoutCancel(parent), musyricdb.RenewJobParams{
 				LeaseSeconds: int32(r.Lease / time.Second), Progress: progress.json(), ID: job.ID, Generation: job.Generation,
 			})
-			if r.Store != nil && outcome != outcomeLost {
-		if musicDir, dataDir, err := r.Engine.UserDirs(job.UserID); err == nil {
-			uploadCtx, cancelUpload := context.WithTimeout(context.Background(), 5*time.Minute)
-			uploadErr := r.Store.UploadAndEvictMedia(uploadCtx, job.UserID, musicDir, dataDir)
-			cancelUpload()
-			if uploadErr != nil {
-				log.Error("upload downloaded media to object storage", "error", uploadErr)
-				if final.err == nil && outcome == outcomeDone {
-					r.finish(job, "FAILED", progress.json(), nil, "Could not upload downloaded songs to storage. Try again.", log)
-					return
-				}
-			}
-		}
-	}
-
-	switch {
+			switch {
 			case errors.Is(err, pgx.ErrNoRows):
 				outcome = outcomeLost
 				stop()

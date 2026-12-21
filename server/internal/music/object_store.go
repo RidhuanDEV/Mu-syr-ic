@@ -23,11 +23,11 @@ import (
 )
 
 const (
-	mediaPrefix           = "media"
-	enginePrefix          = "engine"
-	remoteMediaManifest   = "remote_media.json"
-	defaultPresignTTL     = 15 * time.Minute
-	maxEngineFileBytes    = 32 << 20
+	mediaPrefix         = "media"
+	enginePrefix        = "engine"
+	remoteMediaManifest = "remote_media.json"
+	defaultPresignTTL   = 15 * time.Minute
+	maxEngineFileBytes  = 32 << 20
 )
 
 var (
@@ -91,8 +91,8 @@ func NewObjectStore(cfg ObjectStoreConfig) (*ObjectStore, error) {
 			"",
 		),
 		// Required for Cloudflare R2 compatibility so SDK does not force AWS-only CRC32 headers.
-		RequestChecksumCalculation:  aws.RequestChecksumCalculationWhenRequired,
-		ResponseChecksumValidation:  aws.ResponseChecksumValidationWhenRequired,
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 	}
 	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 		o.BaseEndpoint = aws.String(endpoint)
