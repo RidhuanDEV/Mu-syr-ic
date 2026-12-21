@@ -365,6 +365,7 @@ def library_tracks(collection_id: int) -> List[Dict[str, Any]]:
             "disc": r["disc_number"], "track": r["track_number"], "title": r["title"], "path": str(path),
             "cover": str(cover) if cover.is_file() else None,
             "has_lyrics": path.with_suffix(".lrc").is_file(),
+            "duration": r["duration"],
             "size_bytes": _track_size_bytes(path),
         })
     return result

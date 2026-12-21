@@ -9,7 +9,7 @@ import { LibraryView } from "./features/library/LibraryView";
 import { Walkthrough, walkthroughSeen } from "./features/onboarding/Walkthrough";
 import { NowPlayingView } from "./features/player/NowPlayingView";
 import {
-  MINI_COMPACT_WIDTH, MINI_HEIGHT, MiniPlayerView, readMiniOpacity,
+  MINI_DECK_HEIGHT, MINI_WIDTH, MiniPlayerView, readMiniOpacity, readMiniPos, saveMiniPos,
 } from "./features/player/MiniPlayerView";
 import { PlayerBar } from "./features/player/PlayerBar";
 import { PlayerProvider, usePlayer } from "./features/player/PlayerProvider";
@@ -232,6 +232,7 @@ function Shell() {
   }, []);
   const searchBackRef = useRef<(() => boolean) | null>(null);
   const libraryBackRef = useRef<(() => boolean) | null>(null);
+  const miniBackRef = useRef<(() => boolean) | null>(null);
   const backStateRef = useRef({ touring, trayExpanded, view, lastTab, offline });
   backStateRef.current = { touring, trayExpanded, view, lastTab, offline };
 
@@ -287,17 +288,21 @@ function Shell() {
 
   const enterMiniMode = useCallback(() => {
     void invoke("mini_enter", {
-      width: MINI_COMPACT_WIDTH,
-      height: MINI_HEIGHT,
+      width: MINI_WIDTH,
+      height: MINI_DECK_HEIGHT,
       opacity: readMiniOpacity(),
+      pos: readMiniPos(),
     })
       .then(() => setMiniMode(true))
       .catch(() => undefined);
   }, []);
 
   const exitMiniMode = useCallback(() => {
-    void invoke("mini_exit")
-      .then(() => setMiniMode(false))
+    void invoke<[number, number] | null>("mini_exit")
+      .then((pos) => {
+        if (pos) saveMiniPos(pos);
+        setMiniMode(false);
+      })
       .catch(() => setMiniMode(false));
   }, []);
 
@@ -317,7 +322,7 @@ function Shell() {
         else enterMiniMode();
       } else if (miniMode && e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
-        exitMiniMode();
+        if (!miniBackRef.current?.()) exitMiniMode();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -457,7 +462,7 @@ function Shell() {
 
         {touring && !offline && <Walkthrough engineReady={ready} onDone={() => setTouring(false)} onStepChange={onTourStep} />}
       </div>
-      {miniMode && <MiniPlayerView onExpand={exitMiniMode} onClose={closeApp} />}
+      {miniMode && <MiniPlayerView onExpand={exitMiniMode} onClose={closeApp} backRef={miniBackRef} />}
     </>
   );
 }
