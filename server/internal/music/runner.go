@@ -75,6 +75,7 @@ type Runner struct {
 	Engine      Engine
 	Logger      *slog.Logger
 	Live        *LiveProgressStore
+	Store       *ObjectStore
 	Concurrency int
 	Lease       time.Duration // how long a claim lasts without renewal
 	Renew       time.Duration // how often a running job renews its lease and saves progress
@@ -209,6 +210,14 @@ func (r *Runner) process(parent context.Context, job musyricdb.DownloadJob) {
 	}
 	done := make(chan result, 1)
 	go func() {
+		if r.Store != nil {
+			if _, dataDir, err := r.Engine.UserDirs(job.UserID); err == nil {
+				if err := r.Store.RestoreEngine(ctx, job.UserID, dataDir); err != nil {
+					done <- result{nil, err}
+					return
+				}
+			}
+		}
 		summary, err := r.Engine.Call(ctx, job.UserID, "download", request.workerParams(), onEvent)
 		done <- result{summary, err}
 	}()
@@ -225,7 +234,22 @@ func (r *Runner) process(parent context.Context, job musyricdb.DownloadJob) {
 			cancelRequested, err := r.Queries.RenewJob(context.WithoutCancel(parent), musyricdb.RenewJobParams{
 				LeaseSeconds: int32(r.Lease / time.Second), Progress: progress.json(), ID: job.ID, Generation: job.Generation,
 			})
-			switch {
+			if r.Store != nil && outcome != outcomeLost {
+		if musicDir, dataDir, err := r.Engine.UserDirs(job.UserID); err == nil {
+			uploadCtx, cancelUpload := context.WithTimeout(context.Background(), 5*time.Minute)
+			uploadErr := r.Store.UploadAndEvictMedia(uploadCtx, job.UserID, musicDir, dataDir)
+			cancelUpload()
+			if uploadErr != nil {
+				log.Error("upload downloaded media to object storage", "error", uploadErr)
+				if final.err == nil && outcome == outcomeDone {
+					r.finish(job, "FAILED", progress.json(), nil, "Could not upload downloaded songs to storage. Try again.", log)
+					return
+				}
+			}
+		}
+	}
+
+	switch {
 			case errors.Is(err, pgx.ErrNoRows):
 				outcome = outcomeLost
 				stop()
@@ -234,6 +258,21 @@ func (r *Runner) process(parent context.Context, job musyricdb.DownloadJob) {
 			case cancelRequested:
 				outcome = outcomeCancelled
 				stop()
+			}
+		}
+	}
+
+	if r.Store != nil && outcome != outcomeLost {
+		if musicDir, dataDir, err := r.Engine.UserDirs(job.UserID); err == nil {
+			uploadCtx, cancelUpload := context.WithTimeout(context.Background(), 5*time.Minute)
+			uploadErr := r.Store.UploadAndEvictMedia(uploadCtx, job.UserID, musicDir, dataDir)
+			cancelUpload()
+			if uploadErr != nil {
+				log.Error("upload downloaded media to object storage", "error", uploadErr)
+				if final.err == nil && outcome == outcomeDone {
+					r.finish(job, "FAILED", progress.json(), nil, "Could not upload downloaded songs to storage. Try again.", log)
+					return
+				}
 			}
 		}
 	}
@@ -250,6 +289,21 @@ func (r *Runner) process(parent context.Context, job musyricdb.DownloadJob) {
 		return
 	}
 	var engineErr *EngineError
+	if r.Store != nil && outcome != outcomeLost {
+		if musicDir, dataDir, err := r.Engine.UserDirs(job.UserID); err == nil {
+			uploadCtx, cancelUpload := context.WithTimeout(context.Background(), 5*time.Minute)
+			uploadErr := r.Store.UploadAndEvictMedia(uploadCtx, job.UserID, musicDir, dataDir)
+			cancelUpload()
+			if uploadErr != nil {
+				log.Error("upload downloaded media to object storage", "error", uploadErr)
+				if final.err == nil && outcome == outcomeDone {
+					r.finish(job, "FAILED", progress.json(), nil, "Could not upload downloaded songs to storage. Try again.", log)
+					return
+				}
+			}
+		}
+	}
+
 	switch {
 	case errors.As(final.err, &engineErr):
 		r.finish(job, "FAILED", progress.json(), nil, engineErr.Message, log)

@@ -286,6 +286,38 @@ def _track_size_bytes(path: Path) -> int:
         return 0
 
 
+def _rel_key(path: Path, root: Path) -> Optional[str]:
+    try:
+        return path.resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def _remote_meta_for(path: Path, root: Path, remote_map: Dict[str, Any]) -> Dict[str, Any]:
+    key = _rel_key(path, root)
+    if key is None:
+        return {}
+    entry = remote_map.get(key)
+    return entry if isinstance(entry, dict) else {}
+
+
+def _validate_remote_track_path(raw_path: str, raw_root: Path) -> Path:
+    root = raw_root.resolve()
+    p = Path(raw_path)
+    try:
+        resolved = p.resolve()
+    except OSError as err:
+        raise ValueError("That track is not in your music folder.") from err
+    if (
+        p.suffix.lower() != f".{config.AUDIO_FORMAT}"
+        or ".." in p.parts
+        or resolved == root
+        or not resolved.is_relative_to(root)
+    ):
+        raise ValueError("That track is not in your music folder.")
+    return resolved
+
+
 def library_snapshot(sync: bool = True) -> Dict[str, Any]:
     """Albums and all playable tracks inside the active music folder, fetched in one sync + query pass."""
     if sync:
@@ -293,6 +325,8 @@ def library_snapshot(sync: bool = True) -> Dict[str, Any]:
     root = config.get_output_dir().resolve()
     entries = db.get_all_history(sync=False)
     rows = db.get_all_tracks()
+    use_remote = config.remote_media_enabled()
+    remote_map = config.load_remote_media() if use_remote else {}
 
     mp4_cls = None
     backfill: List[tuple[float, str]] = []
@@ -307,7 +341,7 @@ def library_snapshot(sync: bool = True) -> Dict[str, Any]:
         counts_by_cid[cid] = counts_by_cid.get(cid, 0) + 1
 
         duration = r.get("duration")
-        if duration is None:
+        if duration is None and path.is_file():
             if mp4_cls is None:
                 try:
                     from mutagen.mp4 import MP4
@@ -320,6 +354,14 @@ def library_snapshot(sync: bool = True) -> Dict[str, Any]:
                     backfill.append((duration, r["file_path"]))
 
         cover = path.parent / "cover.jpg"
+        meta = _remote_meta_for(path, root, remote_map) if use_remote else {}
+        has_cover = cover.is_file() or bool(meta.get("has_cover"))
+        has_lyrics = path.with_suffix(".lrc").is_file() or bool(meta.get("has_lyrics"))
+        size_bytes = _track_size_bytes(path)
+        if size_bytes == 0 and use_remote:
+            raw_size = meta.get("size_bytes")
+            if isinstance(raw_size, (int, float)) and raw_size > 0:
+                size_bytes = int(raw_size)
         songs.append({
             "collection_id": cid,
             "artist": r["artist"],
@@ -330,9 +372,9 @@ def library_snapshot(sync: bool = True) -> Dict[str, Any]:
             "track": r["track_number"],
             "title": r["title"],
             "path": str(path),
-            "cover": str(cover) if cover.is_file() else None,
-            "has_lyrics": path.with_suffix(".lrc").is_file(),
-            "size_bytes": _track_size_bytes(path),
+            "cover": str(cover) if has_cover else None,
+            "has_lyrics": has_lyrics,
+            "size_bytes": size_bytes,
         })
 
     if backfill:
@@ -355,17 +397,27 @@ def library_tracks(collection_id: int) -> List[Dict[str, Any]]:
     """Playable tracks of a downloaded album inside the active music folder, with cover when present."""
     root = config.get_output_dir().resolve()
     rows = db.get_album_tracks(collection_id)
+    use_remote = config.remote_media_enabled()
+    remote_map = config.load_remote_media() if use_remote else {}
     result = []
     for r in rows:
         path = Path(r["file_path"])
         if not _path_in_music_dir(path, root):
             continue
         cover = path.parent / "cover.jpg"
+        meta = _remote_meta_for(path, root, remote_map) if use_remote else {}
+        has_cover = cover.is_file() or bool(meta.get("has_cover"))
+        has_lyrics = path.with_suffix(".lrc").is_file() or bool(meta.get("has_lyrics"))
+        size_bytes = _track_size_bytes(path)
+        if size_bytes == 0 and use_remote:
+            raw_size = meta.get("size_bytes")
+            if isinstance(raw_size, (int, float)) and raw_size > 0:
+                size_bytes = int(raw_size)
         result.append({
             "disc": r["disc_number"], "track": r["track_number"], "title": r["title"], "path": str(path),
-            "cover": str(cover) if cover.is_file() else None,
-            "has_lyrics": path.with_suffix(".lrc").is_file(),
-            "size_bytes": _track_size_bytes(path),
+            "cover": str(cover) if has_cover else None,
+            "has_lyrics": has_lyrics,
+            "size_bytes": size_bytes,
         })
     return result
 
@@ -588,10 +640,13 @@ def delete_track(raw_path: str, is_album_busy: Optional[Callable[[int], bool]] =
     """Permanently deletes one track (.m4a + paired .lrc), its DB row, and empty album folders."""
     raw_root = config.get_output_dir()
     root = raw_root.resolve()
-    resolved = _validate_music_file(raw_path, raw_root)
+    use_remote = config.remote_media_enabled()
+    candidate = Path(raw_path)
+    remote_only = use_remote and not candidate.exists() and not candidate.is_symlink()
+    resolved = _validate_remote_track_path(raw_path, raw_root) if remote_only else _validate_music_file(raw_path, raw_root)
 
     row = db.get_track_by_path(resolved)
-    if row is None:
+    if row is None and not remote_only:
         db.sync_from_disk()
         row = db.get_track_by_path(resolved)
     if row is None:
@@ -601,19 +656,38 @@ def delete_track(raw_path: str, is_album_busy: Optional[Callable[[int], bool]] =
     if is_album_busy is not None and is_album_busy(cid):
         raise RuntimeError(DELETE_ALBUM_BUSY)
 
-    try:
-        m4a_size = resolved.stat().st_size
-    except OSError:
-        m4a_size = 0
+    if remote_only:
+        remote_map = config.load_remote_media()
+        rel_key = _rel_key(resolved, root)
+        removed_meta = remote_map.pop(rel_key, {}) if rel_key else {}
+        if rel_key:
+            config.save_remote_media(remote_map)
+        raw_size = removed_meta.get("size_bytes") if isinstance(removed_meta, dict) else 0
+        m4a_size = int(raw_size) if isinstance(raw_size, (int, float)) and raw_size > 0 else 0
+        lrc_size = 0
+        db_res = db.delete_tracks_by_ids([int(row["id"])], [cid])
+        cover_freed = 0
+    else:
+        try:
+            m4a_size = resolved.stat().st_size
+        except OSError:
+            m4a_size = 0
 
-    try:
-        os.remove(resolved)
-    except OSError as err:
-        raise RuntimeError(DELETE_FILE_IN_USE) from err
+        try:
+            os.remove(resolved)
+        except OSError as err:
+            raise RuntimeError(DELETE_FILE_IN_USE) from err
 
-    lrc_size = _remove_paired_lrc(resolved, root)
-    db_res = db.delete_tracks_by_ids([int(row["id"])], [cid])
-    cover_freed = _cleanup_empty_album_dirs(resolved.parent, root)
+        lrc_size = _remove_paired_lrc(resolved, root)
+        if use_remote:
+            remote_map = config.load_remote_media()
+            rel_key = _rel_key(resolved, root)
+            if rel_key and rel_key in remote_map:
+                remote_map.pop(rel_key, None)
+                config.save_remote_media(remote_map)
+        db_res = db.delete_tracks_by_ids([int(row["id"])], [cid])
+        cover_freed = _cleanup_empty_album_dirs(resolved.parent, root)
+
     album_removed = db_res["deleted_albums"] > 0
 
     return {
@@ -667,10 +741,23 @@ def delete_album(collection_id: int, is_album_busy: Optional[Callable[[int], boo
     album_dirs: List[Path] = []
     freed_bytes = 0
 
+    use_remote = config.remote_media_enabled()
+    remote_map = config.load_remote_media() if use_remote else {}
+    remote_changed = False
+
     for r, resolved in validated:
         if resolved is None:
             deleted_ids.append(int(r["id"]))
-            parent = Path(str(r["file_path"])).resolve().parent
+            raw_p = Path(str(r["file_path"])).resolve()
+            if use_remote:
+                deleted_paths.append(str(raw_p))
+                rel_key = _rel_key(raw_p, root)
+                if rel_key and rel_key in remote_map:
+                    meta = remote_map.pop(rel_key, {})
+                    remote_changed = True
+                    if isinstance(meta, dict) and isinstance(meta.get("size_bytes"), (int, float)):
+                        freed_bytes += int(meta["size_bytes"])
+            parent = raw_p.parent
             if parent not in album_dirs:
                 album_dirs.append(parent)
             continue
@@ -686,8 +773,16 @@ def delete_album(collection_id: int, is_album_busy: Optional[Callable[[int], boo
         freed_bytes += m4a_size + _remove_paired_lrc(resolved, root)
         deleted_ids.append(int(r["id"]))
         deleted_paths.append(str(resolved))
+        if use_remote:
+            rel_key = _rel_key(resolved, root)
+            if rel_key and rel_key in remote_map:
+                remote_map.pop(rel_key, None)
+                remote_changed = True
         if resolved.parent not in album_dirs:
             album_dirs.append(resolved.parent)
+
+    if remote_changed:
+        config.save_remote_media(remote_map)
 
     if deleted_ids:
         db_res = db.delete_tracks_by_ids(deleted_ids, [collection_id])

@@ -27,7 +27,34 @@ type Services struct {
 
 // MusicEngine builds the engine from configuration; cmd/api also hands it to the job runner.
 func MusicEngine(c config.Config) music.Engine {
-	return music.Engine{Python: c.MusicPython, EngineDir: c.MusicEngineDir, DataDir: c.MusicDataDir}
+	return music.Engine{
+		Python:      c.MusicPython,
+		EngineDir:   c.MusicEngineDir,
+		DataDir:     c.MusicDataDir,
+		RemoteMedia: c.MusicObjectStorage == "s3",
+	}
+}
+
+func musicObjectStore(c config.Config, logger *slog.Logger) *music.ObjectStore {
+	if c.MusicObjectStorage != "s3" {
+		return nil
+	}
+	store, err := music.NewObjectStore(music.ObjectStoreConfig{
+		Endpoint:     c.S3Endpoint,
+		Region:       c.S3Region,
+		Bucket:       c.S3Bucket,
+		AccessKey:    c.S3AccessKey,
+		SecretKey:    c.S3SecretKey,
+		PresignTTL:   time.Duration(c.MusicPresignTTLSeconds) * time.Second,
+		UsePathStyle: true,
+	})
+	if err != nil {
+		if logger != nil {
+			logger.Error("music object storage disabled", "error", err)
+		}
+		return nil
+	}
+	return store
 }
 
 func New(
@@ -72,7 +99,7 @@ func New(
 			Pool:    pool,
 			Queries: q,
 		},
-		Music: &music.Service{Queries: mq, Engine: MusicEngine(c), Shared: musicShared(c), Live: music.NewLiveProgressStore()},
+		Music: &music.Service{Queries: mq, Engine: MusicEngine(c), Shared: musicShared(c), Live: music.NewLiveProgressStore(), Store: musicObjectStore(c, logger)},
 		Updates: &updates.Service{
 			DesktopRepo: c.UpdatesDesktopRepo,
 			AndroidRepo: c.UpdatesAndroidRepo,

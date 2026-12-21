@@ -196,19 +196,16 @@ export function syncLibrary(includeDeviceRemoved = false): Promise<void> {
         deviceRemoved.clear();
         writeDeviceRemoved();
       }
-      const previous = serverLibrary;
       const list = await api("GET", "/api/music/library");
       if (!listOf(isLibrarySong)(list)) throw new Error("Unexpected answer from the server.");
-      const nextPaths = new Set(list.map((s) => s.path));
-      const removed = previous.filter((s) => !nextPaths.has(s.path)).map((s) => s.path);
+      // Never auto-delete local songs based on a diff against GET /api/music/library:
+      // switching servers, resetting an ephemeral DB, or migrating hosts would otherwise wipe
+      // offline music on the device. Explicit deletions go through delete_track/delete_album.
       serverLibrary = list;
       try {
         window.localStorage.setItem(LIBRARY_CACHE, JSON.stringify(list));
       } catch {
         // cache full or unavailable: the next start syncs again
-      }
-      if (removed.length > 0) {
-        await call("remote_delete_local", { paths: removed }).catch(() => undefined);
       }
       const toSync = list.filter((song) => !deviceRemoved.has(song.path));
       const result = await call("remote_sync", { files: allFiles(toSync), force: false });

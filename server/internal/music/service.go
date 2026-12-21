@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -157,6 +158,7 @@ type Service struct {
 	Engine  Engine
 	Shared  *SharedEngine // optional: one warm engine process for every user's quick requests
 	Live    *LiveProgressStore
+	Store   *ObjectStore // optional: R2/S3 relay storage for stateless deployments
 }
 
 // LiveProgress returns the latest in-memory track progress event for an active download job, if any.
@@ -170,6 +172,13 @@ func (s *Service) LiveProgress(jobID string) json.RawMessage {
 // quick runs a short request in the shared engine, or one-shot when it is off or could not answer.
 // Downloads never come here.
 func (s *Service) quick(ctx context.Context, userID, method string, params any) (json.RawMessage, error) {
+	if s.Store != nil {
+		if _, dataDir, err := s.Engine.UserDirs(userID); err == nil {
+			if err := s.Store.RestoreEngine(ctx, userID, dataDir); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if s.Shared != nil {
 		out, err := s.Shared.Call(ctx, userID, method, params)
 		if !errors.Is(err, errLiveUnavailable) {
@@ -270,16 +279,53 @@ func (s *Service) Library(ctx context.Context, userID string) (json.RawMessage, 
 
 // Lyrics runs one of the engine's lyrics methods on a track in the user's folder.
 func (s *Service) Lyrics(ctx context.Context, userID, method, trackPath string, extra map[string]any) (json.RawMessage, error) {
-	if _, err := CleanTrackPath(trackPath, ".m4a"); err != nil {
+	clean, err := CleanTrackPath(trackPath, ".m4a")
+	if err != nil {
 		return nil, err
 	}
-	params := map[string]any{"path": trackPath}
+	var musicDir, dataDir, lrcRel, lrcLocal string
+	if s.Store != nil {
+		var dirErr error
+		musicDir, dataDir, dirErr = s.Engine.UserDirs(userID)
+		if dirErr != nil {
+			return nil, fault.New(fault.Forbidden, "Forbidden")
+		}
+		if err := s.Store.RestoreEngine(ctx, userID, dataDir); err != nil {
+			return nil, engineFault(err)
+		}
+		lrcRel = strings.TrimSuffix(clean, path.Ext(clean)) + ".lrc"
+		lrcLocal = filepath.Join(musicDir, filepath.FromSlash(lrcRel))
+		if _, statErr := os.Stat(lrcLocal); errors.Is(statErr, os.ErrNotExist) {
+			if dlErr := s.Store.DownloadMediaFile(ctx, userID, lrcRel, lrcLocal); dlErr != nil && !isNotFoundError(dlErr) {
+				return nil, engineFault(dlErr)
+			}
+		}
+	}
+	params := map[string]any{"path": clean}
 	for k, v := range extra {
 		params[k] = v
 	}
 	out, err := s.quick(ctx, userID, method, params)
 	if err != nil {
 		return nil, engineFault(err)
+	}
+	if s.Store != nil {
+		mutates := method == "save_lyrics" || method == "save_lyrics_offset" || method == "refetch_lyrics"
+		if mutates {
+			hasLyrics := false
+			if _, statErr := os.Stat(lrcLocal); statErr == nil {
+				if upErr := s.Store.UploadMediaFile(ctx, userID, lrcRel, lrcLocal); upErr != nil {
+					return nil, engineFault(upErr)
+				}
+				hasLyrics = true
+			}
+			_ = s.Store.UpdateRemoteLyricsMeta(dataDir, clean, hasLyrics)
+			if saveErr := s.Store.SaveEngine(ctx, userID, dataDir); saveErr != nil {
+				return nil, engineFault(saveErr)
+			}
+		}
+		_ = os.Remove(lrcLocal)
+		pruneEmptyDirs(musicDir)
 	}
 	return out, nil
 }
@@ -396,6 +442,25 @@ func (s *Service) OpenFile(userID, rel string) (*os.File, error) {
 	return f, nil
 }
 
+// PresignFile returns a short-lived object-storage GET URL for a file owned by userID.
+func (s *Service) PresignFile(ctx context.Context, userID, rel string) (string, error) {
+	clean, err := CleanTrackPath(rel, ".m4a", ".jpg", ".lrc")
+	if err != nil {
+		return "", err
+	}
+	if _, _, err := s.Engine.UserDirs(userID); err != nil {
+		return "", fault.New(fault.Forbidden, "Forbidden")
+	}
+	url, err := s.Store.PresignMediaGet(ctx, userID, clean)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fault.New(fault.Missing, "File not found")
+		}
+		return "", &fault.Error{Kind: fault.Unavailable, Message: "Storage service is not available right now.", Cause: err}
+	}
+	return url, nil
+}
+
 func sanitizeFolderPart(name string) string {
 	var b strings.Builder
 	for _, r := range name {
@@ -454,6 +519,9 @@ func (s *Service) DeleteTrack(ctx context.Context, userID, trackPath string) (js
 	if err != nil {
 		return nil, engineFault(err)
 	}
+	if s.Store != nil {
+		s.syncDeletedToStore(ctx, userID, out)
+	}
 	return out, nil
 }
 
@@ -469,5 +537,38 @@ func (s *Service) DeleteAlbum(ctx context.Context, userID string, collectionID i
 	if err != nil {
 		return nil, engineFault(err)
 	}
+	if s.Store != nil {
+		s.syncDeletedToStore(ctx, userID, out)
+	}
 	return out, nil
+}
+
+func (s *Service) syncDeletedToStore(ctx context.Context, userID string, out json.RawMessage) {
+	var parsed struct {
+		DeletedPaths []string `json:"deleted_paths"`
+		DeletedAlbum bool     `json:"deleted_album"`
+	}
+	if json.Unmarshal(out, &parsed) != nil {
+		return
+	}
+	var keys []string
+	coverDirs := map[string]struct{}{}
+	for _, p := range parsed.DeletedPaths {
+		clean, err := CleanTrackPath(p, ".m4a")
+		if err != nil {
+			continue
+		}
+		keys = append(keys, clean, strings.TrimSuffix(clean, ".m4a")+".lrc")
+		if parsed.DeletedAlbum {
+			dir := path.Dir(clean)
+			if _, seen := coverDirs[dir]; !seen {
+				coverDirs[dir] = struct{}{}
+				keys = append(keys, path.Join(dir, "cover.jpg"))
+			}
+		}
+	}
+	_ = s.Store.DeleteMedia(ctx, userID, keys)
+	if _, dataDir, err := s.Engine.UserDirs(userID); err == nil {
+		_ = s.Store.SaveEngine(ctx, userID, dataDir)
+	}
 }

@@ -148,6 +148,36 @@ def get_db_path() -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     return folder / "history.db"
 
+
+REMOTE_MEDIA_FILE_NAME = "remote_media.json"
+
+
+def remote_media_enabled() -> bool:
+    """True on stateless server deployments where media files live in object storage (R2/S3)."""
+    return os.getenv("MUSYRIC_REMOTE_MEDIA", "").strip() == "1"
+
+
+def remote_media_path() -> Path:
+    return data_dir() / REMOTE_MEDIA_FILE_NAME
+
+
+def load_remote_media() -> dict:
+    """Reads cached media metadata (size_bytes, has_cover, has_lyrics) keyed by POSIX relative path."""
+    try:
+        raw = json.loads(remote_media_path().read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_remote_media(entries: dict) -> None:
+    folder = data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    target = remote_media_path()
+    part = target.with_suffix(".json.part")
+    part.write_text(json.dumps(entries, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+    os.replace(part, target)
+
 def get_cookies_path() -> Optional[Path]:
     """Returns path to a Netscape cookies.txt file if configured or present in the user's data folder."""
     env_path = os.getenv("MUSYRIC_COOKIES")

@@ -238,7 +238,8 @@ def get_album_download_status(collection_id: int, total_expected: int = 0, artis
             "SELECT file_path FROM tracks WHERE collection_id = ?", (collection_id,)
         ).fetchall()
 
-    valid_downloaded = sum(1 for r in rows if Path(r["file_path"]).exists())
+    keep_remote = config.remote_media_enabled()
+    valid_downloaded = sum(1 for r in rows if keep_remote or Path(r["file_path"]).exists())
 
     # If not recorded in DB yet, check the actual filesystem directory
     if valid_downloaded == 0 and artist and album:
@@ -261,14 +262,17 @@ def get_downloaded_track_keys(collection_id: int) -> Set[TrackKey]:
             "SELECT disc_number, track_number, file_path FROM tracks WHERE collection_id = ?",
             (collection_id,),
         ).fetchall()
+    keep_remote = config.remote_media_enabled()
     return {
         (r["disc_number"], r["track_number"])
         for r in rows
-        if Path(r["file_path"]).exists()
+        if keep_remote or Path(r["file_path"]).exists()
     }
 
 def prune_missing_files(conn: Optional[sqlite3.Connection] = None) -> Dict[str, int]:
     """Removes track rows whose audio files no longer exist on disk and prunes empty albums."""
+    if config.remote_media_enabled():
+        return {"deleted_tracks": 0, "deleted_albums": 0}
     own_conn = conn is None
     if own_conn:
         init_db()
@@ -416,9 +420,10 @@ def find_tracks_in_other_albums(
         """)
         rows = cursor.fetchall()
 
+    keep_remote = config.remote_media_enabled()
     index: Dict[Tuple[str, str], Set[str]] = {}
     for row in rows:
-        if not Path(row["file_path"]).exists():
+        if not keep_remote and not Path(row["file_path"]).exists():
             continue
         if row["collection_id"] == exclude_collection_id:
             continue
@@ -465,7 +470,8 @@ def get_album_tracks(collection_id: int) -> List[Dict[str, Any]]:
             "ORDER BY disc_number, track_number",
             (collection_id,),
         ).fetchall()
-    return [dict(r) for r in rows if Path(r["file_path"]).is_file()]
+    keep_remote = config.remote_media_enabled()
+    return [dict(r) for r in rows if keep_remote or Path(r["file_path"]).is_file()]
 
 def get_all_tracks() -> List[Dict[str, Any]]:
     """All downloaded tracks whose files still exist on disk, joined with album/artist metadata."""
@@ -477,7 +483,8 @@ def get_all_tracks() -> List[Dict[str, Any]]:
             JOIN albums a ON t.collection_id = a.collection_id
             ORDER BY LOWER(a.artist), LOWER(a.album), t.disc_number, t.track_number
         """).fetchall()
-    return [dict(r) for r in rows if Path(r["file_path"]).is_file()]
+    keep_remote = config.remote_media_enabled()
+    return [dict(r) for r in rows if keep_remote or Path(r["file_path"]).is_file()]
 
 def update_track_durations(updates: List[Tuple[float, str]]) -> None:
     """Batch-persists cached track durations (in seconds) keyed by file_path."""

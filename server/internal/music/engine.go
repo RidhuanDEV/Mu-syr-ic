@@ -21,9 +21,10 @@ import (
 // Engine starts `python -m musyric.worker` once per request. The process gets only the environment it needs:
 // server secrets such as JWT_SECRET and DATABASE_URL never reach Python, yt-dlp or FFmpeg.
 type Engine struct {
-	Python    string // interpreter, e.g. python3
-	EngineDir string // folder that contains the musyric package
-	DataDir   string // per-user folders live in DataDir/<user id>/
+	Python      string // interpreter, e.g. python3
+	EngineDir   string // folder that contains the musyric package
+	DataDir     string // per-user folders live in DataDir/<user id>/
+	RemoteMedia bool   // true when media lives in R2/S3 (sets MUSYRIC_REMOTE_MEDIA=1)
 }
 
 // EngineError is a failure the worker reported itself (bad input, no tracks, YouTube refused). It is final:
@@ -62,7 +63,11 @@ func (e Engine) baseEnvironment() ([]string, error) {
 			env = append(env, key+"="+value)
 		}
 	}
-	return append(env, "PYTHONPATH="+engineDir, "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8"), nil
+	env = append(env, "PYTHONPATH="+engineDir, "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8")
+	if e.RemoteMedia {
+		env = append(env, "MUSYRIC_REMOTE_MEDIA=1")
+	}
+	return env, nil
 }
 
 // environment returns a one-shot worker's environment and its home folder (the user's base folder).
