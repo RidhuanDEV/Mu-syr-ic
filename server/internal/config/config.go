@@ -323,7 +323,12 @@ func Load() (Config, error) {
 		dbMaximum = 64
 	}
 	identifier := regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	if !identifier.MatchString(username) || len(username) > maximum {
+	userIdentifier := identifier
+	if c.DatabaseProvider == "postgresql" {
+		// Allow Supavisor/Supabase pooler usernames formatted as <role>.<project-ref>.
+		userIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)?$`)
+	}
+	if !userIdentifier.MatchString(username) || len(username) > maximum {
 		return c, fmt.Errorf("%s username must be an ASCII SQL identifier (maximum %d characters)", c.DatabaseProvider, maximum)
 	}
 	databaseName := strings.TrimPrefix(parsedDatabase.Path, "/")
